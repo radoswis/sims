@@ -72,7 +72,8 @@ function renderRoundSquare(f, round) {
   const sDays = getFamilyCollegeDays(f, round);
   const isCur = round === S.round;
   const isPast = round < S.round;
-  const playedDays = isPast ? 4 : (isCur ? (f.status === "done" ? 4 : (f.day || 1)) : 0);
+  const before = f.since > 0 && round < f.since; // rodziny jeszcze nie było
+  const playedDays = before ? 0 : isPast ? 4 : (isCur ? (f.status === "done" ? 4 : (f.day || 1)) : 0);
 
   // Kolory 4 boków (zgodnie ze wskazówkami: 1=góra, 2=prawo, 3=dół, 4=lewo)
   const d1Color = playedDays >= 1 ? "#e0a640" : "#d8e2ee";
@@ -150,7 +151,7 @@ function openRoundModal(famId, round) {
         <span class="av" style="width:40px;height:40px;font-size:15px;${famFace(f).style}">${famFace(f).txt}</span>
         <div>
           <b style="font-size:18px">${esc(f.name)}</b>
-          <div class="muted small">Runda ${round} ${round === S.round ? "· (Runda bieżąca)" : (round < S.round ? "· (Zakończona)" : "· (Przyszła)")}</div>
+          <div class="muted small">Runda ${round} ${round === S.round ? "· (Runda bieżąca)" : (f.since > 0 && round < f.since ? "· (Przed dodaniem rodziny)" : round < S.round ? "· (Zakończona)" : "· (Przyszła)")}</div>
         </div>
       </div>
       <button class="x" data-act="closeRoundModal" aria-label="Zamknij">×</button>

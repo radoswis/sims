@@ -27,8 +27,6 @@ function migrateS(){
           if(t.t==="Ciąża")t.t="Narodziny";
           if(t.t==="Nastolatki na studia")t.t="Studia";
         });
-        if(!f.tasks.some(t=>isBirthTask(t)))f.tasks.push({id:uid(),t:"Narodziny",done:false});
-        if(!f.tasks.some(t=>isCollegeTask(t)))f.tasks.push({id:uid(),t:"Studia",done:false});
       }
       // Historia studiów: trwający tok studiów zawsze jest zapisany w f.colleges (znacznik S nie znika po ich końcu).
       if(f.college&&f.college.active)markDay(f,"colleges",f.college.startRound,f.college.startDay,true);
@@ -53,6 +51,8 @@ function applyRel(e,r){const t=sim(r.of);if(!t)return;
   if(r.next)setTimeout(()=>simSheet(newSim({fam:t.fam,last:t.last,gender:"M",age:e.age,spouse:e.id,_rel:{type:r.next,of:t.id}})),60);}
 function ancSet(id){const r=new Set(),q=[id];while(q.length){const s=sim(q.pop());if(s)s.parents.forEach(p=>{if(p&&sim(p)&&!r.has(p)){r.add(p);q.push(p);}});}return r;}
 function desSet(id){const r=new Set(),q=[id];while(q.length){kidsOf(q.pop()).forEach(k=>{if(!r.has(k.id)){r.add(k.id);q.push(k.id);}});}return r;}
+// Czy p może być rodzicem Sima c (nie on sam i nie jego potomek).
+const canParent=(c,p)=>!!p&&p!==c&&!desSet(c).has(p);
 function homeId(){if(TO.home&&sim(TO.home))return TO.home;const m=curFam&&S.sims.find(s=>s.fam===curFam&&!isDeadSim(s));return m?m.id:(S.sims[0]||{}).id;}
 
 /* ---------- układ (jednostki: 1 = szerokość pola z odstępem) ---------- */
@@ -224,10 +224,17 @@ function relSheet(k){const s=sim(treeSel),others=S.sims.filter(o=>o.id!==s.id);
   sheet(`<h2>${esc(t)}</h2><form data-form="fe" data-k="${k}" style="display:flex;flex-direction:column;gap:12px">${h}
   <div class="row between"><button type="button" class="btn" data-act="closeSheet">Anuluj</button><button class="btn primary">Dalej</button></div></form>`);}
 function orderPar(a,b){const A=sim(a),B=sim(b);if(!B)return A.gender==="M"?["",a]:[a,""];return A.gender==="M"||B.gender==="K"?[b,a]:[a,b];}
+// Istniejący Sim jako dziecko: wpisany wcześniej drugi rodzic zostaje; zastąpienie kogokolwiek wymaga potwierdzenia.
+function attachChild(c,s,p2,t){const had=c.parents.filter(p=>p&&p!==s.id&&p!==p2&&sim(p));let kept=false;
+  if(!p2&&had.length===1){p2=had.pop();kept=true;}
+  if(had.length&&!confirm(full(c)+" ma już wpisanych rodziców: "+c.parents.filter(p=>p&&sim(p)).map(p=>full(sim(p))).join(", ")+".\n\nZastąpić ich? Nowi rodzice: "+[s.id,p2].filter(Boolean).map(p=>full(sim(p))).join(", ")+"."))return false;
+  c.parents=orderPar(s.id,p2);c.ptype=t||(kept?c.ptype:"");return true;}
 document.addEventListener("submit",e=>{if(e.target.dataset.form!=="fe")return;const k=e.target.dataset.k,s=sim(treeSel),V={};if(!s)return;
-  ["rT","rWho","rP2","rM","rF"].forEach(i=>{const x=$("#"+i);V[i]=x?x.value:"";});const v=i=>V[i];closeSheet();const done=()=>{save();render();};
+  ["rT","rWho","rP2","rM","rF"].forEach(i=>{const x=$("#"+i);V[i]=x?x.value:"";});const v=i=>V[i];
+  if(k==="setpar"&&v("rM")&&v("rM")===v("rF"))return toast("Matka i ojciec to ta sama osoba — wybierz dwie różne.");
+  closeSheet();const done=()=>{save();render();};
   if(k==="partner"){const w=v("rWho"),t=v("rT");if(w){setRel(s.id,w,t);done();}else simSheet(newSim({fam:s.fam,gender:s.gender==="K"?"M":s.gender==="M"?"K":"",age:s.age,_rel:{type:t,of:s.id}}));}
-  if(k==="child"){const w=v("rWho"),t=v("rT"),par=orderPar(s.id,v("rP2"));if(w){const c=sim(w);c.parents=par;c.ptype=t;done();}else simSheet(newSim({fam:s.fam,last:s.last,age:younger(s.age),parents:par,ptype:t}));}
+  if(k==="child"){const w=v("rWho"),t=v("rT"),par=orderPar(s.id,v("rP2"));if(w){if(attachChild(sim(w),s,v("rP2"),t))done();}else simSheet(newSim({fam:s.fam,last:s.last,age:younger(s.age),parents:par,ptype:t}));}
   if(k==="setpar"){s.parents=[v("rM"),v("rF")];s.ptype=v("rT");done();}});
 
 /* ---------- import z FamilyEcho (FamilyScript z pliku HTML lub TXT) ---------- */
@@ -241,16 +248,32 @@ function parseFE(txt){let sc=txt;
   sc.replace(/\r\n?/g,"\n").split("\n").forEach(line=>{const e=line.split("\t");if(e.length<2||!e[0])return;const t=e[0][0],id=e[0].slice(1),o=t==="i"?(Pp[id]=Pp[id]||{}):t==="p"?(R[id]=R[id]||{}):null;if(!o)return;
     e.slice(1).forEach(f=>{if(f)o[f[0]]=f.slice(1).replace(/\\t/g,"\t").replace(/\\n/g,"\n").replace(/\\\\/g,"\\");});});
   if(!Object.keys(Pp).length)throw 0;return{Pp,R};}
-function importFE(txt,merge){const {Pp,R}=parseFE(txt),map={},idx={},cl=l=>norm(l).replace(/\(.*?\)/g," ").trim(),key=(f,l)=>norm(f).trim()+"|"+cl(l);let add=0,upd=0;
-  if(merge)S.sims.forEach(s=>{[cl(s.last)].concat(cl(s.last).split(/[\s-]+/)).forEach(l=>{const k=key(s.first,l);if(!idx[k])idx[k]=s;});});
+// Dopasowanie osób z pliku do istniejących Simów: jeden do jednego (imiennicy nie są sklejani),
+// a przy kilku kandydatach o wyborze decydują zgodni rodzice, małżonek i dzieci.
+function matchFE(Pp){const cl=l=>norm(l).replace(/\(.*?\)/g," ").trim(),key=(f,l)=>norm(f).trim()+"|"+cl(l);
+  const sk=new Map(S.sims.map(s=>[s.id,new Set([cl(s.last)].concat(cl(s.last).split(/[\s-]+/)).map(l=>key(s.first,l)))]));
+  const pk=o=>[key(o.p||"",o.l||o.q||"")].concat(o.q?[key(o.p||"",o.q)]:[]);
+  const same=(sid,pid)=>{const k=sk.get(sid),o=Pp[pid];return !!(k&&o&&pk(o).some(x=>k.has(x)));};
+  const kidsS={},kidsP={};S.sims.forEach(s=>s.parents.forEach(p=>{if(p)(kidsS[p]=kidsS[p]||[]).push(s.id);}));
+  Object.entries(Pp).forEach(([id,o])=>[o.m,o.f].forEach(p=>{if(p)(kidsP[p]=kidsP[p]||[]).push(id);}));
+  const byKey={};S.sims.forEach(s=>sk.get(s.id).forEach(k=>(byKey[k]=byKey[k]||[]).push(s)));
+  const cand=[];Object.entries(Pp).forEach(([id,o],n)=>{if("x" in o)return;const g=o.g==="m"?"M":o.g==="f"?"K":"";
+    new Set(pk(o).flatMap(k=>byKey[k]||[])).forEach(s=>{if(g&&s.gender&&g!==s.gender)return;let sc=0;
+      [[s.parents[0],o.m],[s.parents[1],o.f]].forEach(([a,b])=>{if(a&&b)sc+=same(a,b)?3:-3;});
+      if(s.spouse&&o.s)sc+=same(s.spouse,o.s)?3:-1;
+      const ks=kidsS[s.id]||[],kp=kidsP[id]||[];if(ks.some(a=>kp.some(b=>same(a,b))))sc+=2;
+      if((o.p||"").trim()||sc>0)cand.push({id,s,sc,n});});}); // osoby bez imienia łączymy tylko przy zgodnych krewnych
+  const res={},used=new Set();cand.sort((a,b)=>b.sc-a.sc||a.n-b.n).forEach(c=>{if(res[c.id]||used.has(c.s.id))return;res[c.id]=c.s;used.add(c.s.id);});return res;}
+function importFE(txt,merge){const {Pp,R}=parseFE(txt),map={},found=merge?matchFE(Pp):{};let add=0,upd=0;
   Object.entries(Pp).forEach(([id,o])=>{if("x" in o)return;const first=o.p||"",last=o.l||o.q||"",g=o.g==="m"?"M":o.g==="f"?"K":"";
-    let s=merge&&(idx[key(first,last)]||(o.q&&idx[key(first,o.q)]));
+    let s=found[id];
     if(s){upd++;fixSim(s);if(!s.gender)s.gender=g;if(!s.bio&&o.o)s.bio=o.o;if(o.z==="1")s.dead=true;if(o.Z&&!s.cause)s.cause=o.Z;}
     else{const f=S.families.find(x=>norm(x.name)===norm((first+" "+last).trim()));s=newSim({first,last,gender:g,fam:f?f.id:"",asp:"Brak",dead:o.z==="1",cause:o.Z||"",bio:o.o||""});S.sims.push(s);add++;}
     map[id]=s.id;});
-  Object.entries(Pp).forEach(([id,o])=>{const s=sim(map[id]);if(!s)return;const m=map[o.m]||"",f=map[o.f]||"";
-    if(!s.parents[0]&&!s.parents[1]&&(m||f)){s.parents=[m,f];if(o.V&&o.V!=="b")s.ptype="a";}
-    const sp=map[o.s],q=sp&&sim(sp);if(q&&!s.spouse&&!s.ex.includes(sp)&&(!q.spouse||q.spouse===s.id)){s.spouse=sp;q.spouse=s.id;}});
+  Object.entries(Pp).forEach(([id,o])=>{const s=sim(map[id]);if(!s)return;
+    if(!s.parents[0]&&!s.parents[1]){const m=canParent(s.id,map[o.m])?map[o.m]:"",f=canParent(s.id,map[o.f])&&map[o.f]!==m?map[o.f]:"";
+      if(m||f){s.parents=[m,f];if(o.V&&o.V!=="b")s.ptype="a";}}
+    const sp=map[o.s],q=sp&&sp!==s.id&&sim(sp);if(q&&!s.spouse&&!s.ex.includes(sp)&&(!q.spouse||q.spouse===s.id)){s.spouse=sp;q.spouse=s.id;}});
   Object.entries(R).forEach(([k,o])=>{const [a,b]=k.split(" ").map(x=>map[x]);if(!a||!b)return;
     if(o.e==="1"||/^[dsa]$/.test(o.g||""))setRel(a,b,"e");else if(o.g==="m"&&!sim(a).spouse&&!sim(b).spouse)setRel(a,b,"s");});
   save();return{add,upd};}
@@ -297,5 +320,5 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.dataset.to){const k=t.dataset.to;TO[k]=t.type==="checkbox"?t.checked:["par","chi","oth","bw","ts"].includes(k)?+t.value:t.value;saveTO();centerNext=true;render();}
   if(t.dataset.rel){setRel(treeSel,t.dataset.rel,/^[ser]$/.test(t.value)?t.value:null);save();render();}
   if(t.id==="feFile"){const file=t.files[0];if(!file)return;const merge=$("#feMerge").checked,r=new FileReader();
-    r.onload=()=>{try{const x=importFE(String(r.result),merge);closeSheet();centerNext=true;if(view!=="tree")go("tree");else render();toast(`Zaimportowano: ${x.add} nowych, ${x.upd} połączonych`);}catch(err){toast("Nie rozpoznano pliku FamilyEcho.");}};r.readAsText(file);}});
+    r.onload=async()=>{try{parseFE(String(r.result));await addBackup(S,"przed importem z FamilyEcho");const x=importFE(String(r.result),merge);closeSheet();centerNext=true;if(view!=="tree")go("tree");else render();toast(`Zaimportowano: ${x.add} nowych, ${x.upd} połączonych`);}catch(err){toast("Nie rozpoznano pliku FamilyEcho.");}};r.readAsText(file);}});
 addEventListener("resize",()=>{if(view==="tree"&&T&&treeSel&&T.pos[treeSel]&&$("#vp")){const c=cXY(treeSel);tx=c.x;ty=c.y;applyT();}});

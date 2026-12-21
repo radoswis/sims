@@ -78,6 +78,7 @@ function fillCenter(){
   <button class="btn primary" data-act="play">${f.status==="done"?"Otwórz kartę":"Graj tą rodziną"}</button>`;
 }
 function pick(i){
+  if(!$("#stage")){sel=i;return;} // w międzyczasie otwarto inny ekran
   const step=360/slotCount();
   const cur=i*step+rotation; let d=((0-cur)%360+540)%360-180; if(d===-180)d=180; // najkrótsza droga
   rotation+=d;sel=i;
