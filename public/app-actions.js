@@ -16,10 +16,7 @@ const A={
     const f=fam(el.dataset.fam),round=+el.dataset.round,day=+el.dataset.day;
     if(!f)return;
     markDay(f,"births",round,day,!getFamilyBirthDays(f,round).includes(day));
-    if(+round===+S.round){
-      const bTask=f.tasks.find(t=>isBirthTask(t)),left=(f.births[round]||[]);
-      if(bTask){bTask.done=left.length>0;if(left.length)bTask.day=left[0];else delete bTask.day;}
-    }
+    if(+round===+S.round)syncTasks(f,isBirthTask,day,f.births[round]||[]);
     save();closeRoundModal();render();openRoundModal(f.id,round);
   },
   toggleRoundS:el=>{
@@ -31,10 +28,7 @@ const A={
     // Tok studiów: start w tej rundzie (bieżącej) albo usunięcie startu, od którego liczą się trwające studia.
     if(on&&+round===+S.round){if(f.college&&+f.college.startRound===+round)f.college.startDay=left[0];else startCollege(f,round,left[0]);}
     else if(!on&&f.college&&+f.college.startRound===+round){if(left.length)f.college.startDay=left[0];else undoCollegeStart(f);}
-    if(+round===+S.round){
-      const cTask=f.tasks.find(t=>isCollegeTask(t));
-      if(cTask){cTask.done=left.length>0;if(left.length)cTask.day=left[0];else delete cTask.day;}
-    }
+    if(+round===+S.round)syncTasks(f,isCollegeTask,day,left);
     save();closeRoundModal();render();openRoundModal(f.id,round);
   },
   pick:el=>pick(+el.dataset.i),
@@ -75,8 +69,8 @@ const A={
       t.day=f.day||1;
       if(isBirthTask(t))markDay(f,"births",S.round,t.day,true);
       if(isCollegeTask(t)){
-        startCollege(f,S.round,t.day);
-        markDay(f,"colleges",S.round,t.day,true);
+        markDay(f,"colleges",S.round,t.day,true);const first=f.colleges[S.round][0];
+        if(f.college&&+f.college.startRound===+S.round)f.college.startDay=first;else startCollege(f,S.round,first); // kolejne studia w tej rundzie nie zerują toku
       }
     }else{
       const d=t.day;delete t.day;
@@ -85,7 +79,8 @@ const A={
       if(isBirthTask(t)&&d&&!used(isBirthTask))markDay(f,"births",S.round,+d,false);
       if(isCollegeTask(t)){
         if(d&&!used(isCollegeTask))markDay(f,"colleges",S.round,+d,false);
-        if(f.college&&+f.college.startRound===+S.round)undoCollegeStart(f); // wraca ewentualny tok studiów z poprzedniej rundy
+        const left=(f.colleges&&f.colleges[S.round])||[];
+        if(f.college&&+f.college.startRound===+S.round){if(left.length)f.college.startDay=left[0];else undoCollegeStart(f);} // wraca ewentualny tok studiów z poprzedniej rundy
       }
     }
     save();render();
@@ -102,7 +97,7 @@ const A={
   pickSim:()=>pickSimSheet(),
   pickSimDo:el=>{const s=sim(el.dataset.id),f=fam(curFam);if(!s||!f)return;s.fam=f.id;save();closeSheet();render();toast(full(s)+" dołącza do: "+f.name);},
   openSim:el=>simSheet(sim(el.dataset.id)),
-  rmPhoto:()=>{editing.photo="";const b=$("#photoBtn");b.style.setProperty("--c",simColor(editing));b.textContent=ini(editing.first+" "+editing.last);},
+  rmPhoto:()=>{photoJob=null;editing.photo="";const b=$("#photoBtn");b.style.setProperty("--c",simColor(editing));b.textContent=ini(editing.first+" "+editing.last);},
   closeSheet:()=>closeSheet(),
   treeSel:el=>{if(dragged){dragged=false;return;}treeSel=el.dataset.id||null;treeCmp=null;kinQ="";render();},
   treeAdd:el=>treeAdd(el.dataset.v),
@@ -116,6 +111,11 @@ const A={
     await addBackup(S,"przed przywróceniem kopii");S=b.state;migrateS();save();sel=0;go("home");toast("Przywrócono kopię z "+fmtDate(b.at));}),
   exportBackup:async el=>{const l=(await idbGet("backups"))||[],b=l[+el.dataset.i];if(b)downloadJSON(b.state,"kopia-"+b.at.slice(0,10));}
 };
+// Zadania bieżącej rundy po zmianie dnia w Porównaniu: odznacz zadania z usuniętego dnia;
+// gdy zostały jakieś dni, a żadne zadanie nie jest zaznaczone, zaznacz pierwsze pasujące.
+function syncTasks(f,is,day,left){const ts=f.tasks.filter(is);
+  if(!left.includes(day))ts.forEach(t=>{if(t.done&&+(t.day||f.day||1)===day){t.done=false;delete t.day;}});
+  if(left.length&&ts.length&&!ts.some(t=>t.done)){ts[0].done=true;ts[0].day=left[0];}}
 function downloadJSON(state,suffix){try{const b=new Blob([JSON.stringify(state)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);
   a.download=("rotacja-"+(state.hood||"otoczenie")+"-"+suffix).replace(/[\\/:*?"<>|]/g,"_")+".json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast("Kopia pobrana");}catch(e){toast("Nie udało się pobrać kopii.");}}
 const fmtDate=iso=>{try{return new Date(iso).toLocaleString("pl-PL",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});}catch(e){return iso;}};
@@ -144,7 +144,9 @@ let rz=0;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(v
 /* ================= START ================= */
 // Start dopiero po DOMContentLoaded, czyli po wykonaniu WSZYSTKICH skryptów defer (app-tree.js z migrateS ładuje się po tym pliku;
 // przy wolnej sieci odczyt z IndexedDB bywa szybszy niż pobranie ostatnich skryptów).
-function start(){openDB().then(async d=>{db=d;const sy=await idbGet("sync");if(sy){SY.rev=sy.rev||0;SY.dirty=!!sy.dirty;}return load();}).then(d=>{S=d&&Array.isArray(d.families)&&!d.sample?d:empty();migrateS();idbPut("state",S);
+function start(){openDB().then(async d=>{db=d;const sy=await idbGet("sync"),st=await load();
+  if(sy&&st){SY.rev=sy.rev||0;SY.dirty=!!sy.dirty;SY.sent=Array.isArray(sy.sent)?sy.sent:[];} // sam numer wersji bez danych jest bezużyteczny (i groźny)
+  return st;}).then(d=>{const okData=d&&Array.isArray(d.families)&&!d.sample;S=okData?d:empty();migrateS();if(okData)idbPut("state",S);
   const firstTodo=S.families.findIndex(f=>f.status!=="done");sel=firstTodo<0?0:firstTodo;render();pull();});}
 // Uwaga: skrypty defer wykonują się już przy readyState "interactive", ale PRZED DOMContentLoaded — dlatego czekamy na zdarzenie.
 if(document.readyState==="complete")start();else document.addEventListener("DOMContentLoaded",start,{once:true});

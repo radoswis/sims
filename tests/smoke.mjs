@@ -62,7 +62,8 @@ const U = "http://localhost:" + server.address().port;
 let failed = 0;
 const ok = (cond, msg) => { console.log((cond ? "  ✓ " : "  ✗ ") + msg); if (!cond) failed++; };
 const api = (method, body) => fetch(U + "/api/state", { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json() }));
-const setServer = state => { D1 = fakeD1(); return api("PUT", { state, baseRev: 0 }); };
+// Zamykana strona dosyła zaległe zmiany (keepalive) — czekamy, żeby nie trafiły do bazy następnego testu.
+const setServer = async state => { await new Promise(r => setTimeout(r, 300)); D1 = fakeD1(); return api("PUT", { state, baseRev: 0 }); };
 const browser = await chromium.launch();
 async function page(opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 393, height: 851 }, serviceWorkers: opts.sw ? "allow" : "block" });
@@ -258,6 +259,113 @@ try {
     await p.evaluate(() => { sim("b").spouse = "c"; sim("c").spouse = ""; sim("a").spouse = ""; simSheet(sim("c")); });
     await p.click("form[data-form=sim] .btn.primary"); await p.waitForTimeout(300);
     ok(await p.evaluate(() => sim("b").spouse) === "", "zapis z pustym małżonkiem czyści jednostronne powiązanie");
+    await p.context().close();
+  }
+  console.log("Synchronizacja — utrata danych (przegląd 21.12.2026)");
+  const srvState = async () => (await api("GET")).body;
+  const base = () => ({ rules: "start", families: [fam("A")], sims: [] });
+  for (const choice of ["accept", "dismiss"]) {
+    // Baza cofnięta do starszej kopii (niższy rev).
+    await setServer(base()); const p = await page({ dialog: choice });
+    for (let i = 0; i < 3; i++) { await p.evaluate(i => { S.rules = "v" + i; save(0); }, i); await p.waitForTimeout(450); }
+    const old = JSON.stringify({ ...base(), rules: "z kopii" });
+    D1.raw.exec("UPDATE meta SET rev=2 WHERE key='current'"); D1.raw.prepare("UPDATE chunks SET data=? WHERE key='current'").run(old);
+    await p.evaluate(() => pull()); await p.waitForTimeout(700);
+    await p.evaluate(() => { S.hood = "Dalej"; save(0); }); await p.waitForTimeout(800);
+    const x = (await srvState()).state, bk = await p.evaluate(async () => ((await idbGet("backups")) || []).map(b => b.state.rules));
+    ok(p.dialogs.length === 1 && x.hood === "Dalej" && x.rules === (choice === "accept" ? "z kopii" : "v2") && bk.includes(choice === "accept" ? "v2" : "z kopii"), `${choice}: cofnięta baza → jedno pytanie, wybór działa, druga wersja w kopii, dalszy zapis dochodzi`);
+    await p.context().close();
+  }
+  {
+    // Wyczyszczona baza: telefon wysyła dane od nowa.
+    await setServer(base()); const p = await page(); D1 = fakeD1();
+    await p.evaluate(() => { S.rules = "po"; save(0); }); await p.waitForTimeout(2300);
+    ok((await srvState()).state?.rules === "po", "pusta baza: zapis z telefonu odtwarza dane");
+    await p.waitForTimeout(100); D1 = fakeD1(); await p.reload(); await p.waitForTimeout(900);
+    ok((await srvState()).state?.rules === "po", "pusta baza: odtworzenie także przy starcie");
+    await p.context().close();
+  }
+  {
+    // Pełna pamięć telefonu: zapis lokalny się nie udaje, serwer przyjmuje zmianę.
+    await setServer(base()); const p = await page();
+    await p.evaluate(() => { const o = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { const r = o.call(this, v, k); if (k === "state") this.transaction.abort(); return r; }; S.rules = "ważne"; save(0); });
+    await p.waitForTimeout(800); ok((await srvState()).state.rules === "ważne", "nieudany zapis lokalny nie blokuje wysyłki");
+    await p.reload(); await p.waitForTimeout(900); await p.evaluate(() => { S.hood = "X"; save(0); }); await p.waitForTimeout(800);
+    const x = (await srvState()).state; ok(x.rules === "ważne" && x.hood === "X", "po restarcie stare dane z telefonu nie nadpisują serwera");
+    await p.context().close();
+  }
+  {
+    // Edycja tuż przed odpowiedzią serwera z nowszymi danymi.
+    await setServer(base()); const p = await page();
+    await api("PUT", { state: { ...base(), rules: "zdalne" }, baseRev: 1 });
+    await p.route("**/api/state", async r => { if (r.request().method() === "GET") { const x = await r.fetch(); await new Promise(z => setTimeout(z, 600)); return r.fulfill({ response: x }); } return r.continue(); });
+    await p.evaluate(() => { pull(); }); await p.waitForTimeout(500);
+    await p.evaluate(() => { S.sims.push(newSim({ id: "nowy", first: "Nowy" })); save(); }); await p.waitForTimeout(900);
+    ok(p.dialogs.length === 1 && await p.evaluate(async () => ((await idbGet("backups")) || []).some(b => b.state.sims.some(s => s.id === "nowy"))), "edycja w chwili pobierania: pytanie i kopia zamiast cichej utraty");
+    await p.context().close();
+  }
+  for (const restart of [false, true]) {
+    // Zapis dotarł, odpowiedź zginęła.
+    await setServer(base()); const p = await page(); let n = 0;
+    await p.route("**/api/state", async r => { if (r.request().method() === "PUT" && n++ === 0) { await r.fetch(); return r.abort(); } return r.continue(); });
+    await p.evaluate(() => { S.families.push(newFamily("Nowa", 1)); S.rules = "jeden"; save(0); }); await p.waitForTimeout(500);
+    if (restart) { await p.reload(); await p.waitForTimeout(700); }
+    await p.evaluate(() => { S.rules = "jeden dwa"; save(0); }); await p.waitForTimeout(1300);
+    ok(p.dialogs.length === 0 && (await srvState()).state.rules === "jeden dwa", "zgubiona odpowiedź serwera" + (restart ? " + restart" : "") + ": bez fałszywego konfliktu, zmiany wysłane");
+    await p.context().close();
+  }
+
+  console.log("Rodzice, zdjęcia, import, zadania (przegląd 21.12.2026)");
+  {
+    await setServer({ families: [fam("A")], sims: [simO("a", { gender: "K" }), simO("b", { gender: "M" }), simO("d", { gender: "M" }), simO("c", { parents: ["a", ""], ptype: "a" })] });
+    const p = await page();
+    const addChild = who => p.evaluate(w => { treeSel = w; go("tree"); relSheet("child"); }, who).then(() => p.selectOption("#rWho", "c")).then(() => p.click("form[data-form=fe] .btn.primary"));
+    await addChild("b"); ok(await p.evaluate(() => sim("c").parents.join() + sim("c").ptype) === "a,ba" && !p.dialogs.length, "„Dodaj dziecko” nie kasuje drugiego rodzica");
+    await addChild("d"); ok(p.dialogs.length === 1 && await p.evaluate(() => sim("c").parents.includes("d")), "zastąpienie wpisanych rodziców wymaga potwierdzenia");
+    await p.evaluate(() => { sim("c").parents = ["a", "b"]; simSheet(sim("a")); });
+    ok(!(await p.$$eval("#sP1 option", x => x.map(o => o.value))).includes("c"), "dziecka nie można wybrać na rodzica");
+    await p.selectOption("#sP1", "b"); await p.selectOption("#sP2", "b"); await p.click("form[data-form=sim] .btn.primary");
+    ok(await p.evaluate(() => sim("a").parents.join("") === "" && !!document.querySelector("form[data-form=sim]")), "ta sama osoba jako oboje rodziców — odrzucona");
+    // Zdjęcia
+    const ph = await p.evaluate(async () => {
+      closeSheet(); const png = "data:image/png;base64,iVBORw0KGgo=", z = ms => new Promise(r => setTimeout(r, ms)); resizePhoto = () => new Promise(r => setTimeout(() => r(png), 300));
+      const choose = () => { const i = $("#simPhoto"), dt = new DataTransfer(); dt.items.add(new File(["x"], "a.png")); i.files = dt.files; i.dispatchEvent(new Event("change")); };
+      simSheet(sim("a")); choose(); closeSheet(); simSheet(sim("b")); await z(500); saveSim(); const other = sim("b").photo;
+      simSheet(sim("a")); choose(); saveSim(); saveSim(); await z(500); return { other, own: sim("a").photo === png, closed: !$(".sheetBg") };
+    });
+    ok(ph.other === "" && ph.own && ph.closed, "zdjęcie: szybki zapis czeka na wczytanie, nie trafia do innego Sima");
+    // Pokrewieństwo
+    ok(await p.evaluate(() => { S.sims.push(newSim({ id: "r1", gender: "M", parents: ["a", ""] })); const u = kinship("r1", "c").t; sim("r1").parents = ["a", "d"]; return u.startsWith("brat (") && kinship("r1", "c").t === "przyrodni brat"; }), "„przyrodni” tylko przy pełnych danych o rodzicach");
+    ok(p.errors.length === 0, "bez błędów" + (p.errors.length ? ": " + p.errors.join(" | ") : ""));
+    await p.context().close();
+  }
+  {
+    await setServer({ families: [], sims: [simO("jan", { first: "Jan", last: "Kos", gender: "M" }), simO("ewa", { first: "Ewa", last: "Kos", gender: "K", parents: ["", "jan"] })] });
+    const p = await page(); await p.evaluate(() => { go("tree"); importSheet(); });
+    const txt = ["iA\tpJan\tlKos\tgm", "iB\tpJan\tlKos\tgm\tfA", "iC\tpEwa\tlKos\tgf\tfB"].join("\n");
+    const imp = async () => { await p.setInputFiles("#feFile", { name: "x.txt", mimeType: "text/plain", buffer: Buffer.from(txt) }); await p.waitForTimeout(400); };
+    await imp();
+    ok(await p.evaluate(() => { const j = S.sims.filter(s => s.first === "Jan"); return j.length === 2 && sim("ewa").parents[1] === "jan" && sim("jan").parents[1] === j.find(x => x.id !== "jan").id; }), "import: dziadek i wnuk o tym samym nazwisku to dwie osoby");
+    ok(await p.evaluate(async () => { const b = (await idbGet("backups")) || []; return b.length === 1 && b[0].state.sims.length === 2; }), "import z FamilyEcho robi kopię przed zmianą");
+    await p.evaluate(() => importSheet()); await imp(); ok(await p.evaluate(() => S.sims.length) === 3, "ponowny import nie tworzy duplikatów");
+    await p.context().close();
+  }
+  {
+    await setServer({ round: 5, families: [fam("A", { tasks: [{ id: "x", t: "Randki" }] }), fam("Stara", { births: undefined, tasks: [] })], sims: [] });
+    const p = await page();
+    ok(await p.evaluate(() => S.families[0].tasks.length === 1 && S.families[1].tasks.length === 2), "usunięte zadania nie wracają; stare dane nadal je dostają");
+    const r = await p.evaluate(() => {
+      const f = S.families[0]; curFam = f.id; f.tasks = ["Studia", "Studia Ani", "Narodziny", "Poród Ani"].map((t, i) => ({ id: "t" + i, t, done: false })); go("family");
+      const tog = (id, on) => { const e = document.querySelector(`input[data-id="${id}"]`); e.checked = on; A.toggleTask(e); };
+      tog("t0", true); f.day = 3; tog("t1", true); tog("t1", false); const col = f.college && f.college.startDay;
+      tog("t3", true); A.toggleRoundN({ dataset: { fam: f.id, round: 5, day: 3 } }); closeRoundModal();
+      const n = newFamily("Nowa", 1); S.families.push(n); f.status = "todo"; curFam = f.id; A.finishFamily(); go("tree");
+      return { col, n: getFamilyBirthDays(f, 5).length, before: (renderRoundSquare(n, 4).match(/#e0a640/g) || []).length };
+    });
+    await p.waitForTimeout(500);
+    ok(r.col === 1, "odznaczenie jednych studiów zostawia tok drugich"); ok(r.n === 0, "narodziny z własnego zadania da się usunąć w Porównaniu");
+    ok(r.before === 0, "nowa rodzina nie ma rozegranych rund sprzed dodania");
+    ok(p.errors.length === 0, "bez błędów" + (p.errors.length ? ": " + p.errors.join(" | ") : ""));
     await p.context().close();
   }
 } finally {

@@ -10,7 +10,9 @@ function kinBlood(a,b){const A=kinAnc(a),B=kinAnc(b);let best=null;
   A.forEach((da,id)=>{if(B.has(id)){const db=B.get(id),t=da+db;if(!best||t<best.t)best={id,da,db,t};}});
   if(!best)return null;
   const shared=[...A].filter(([id,d])=>d===best.da&&B.get(id)===best.db).length;
-  best.half=best.da>0&&best.db>0&&shared<2;return best;}
+  const two=x=>new Set(sim(x).parents.filter(p=>p&&sim(p))).size===2;
+  // „Przyrodni” tylko gdy oboje mają wpisanych dwoje rodziców; przy brakach w danych nie zgadujemy.
+  best.half=best.da===1&&best.db===1&&shared<2&&two(a)&&two(b);best.unk=best.da===1&&best.db===1&&shared<2&&!best.half;return best;}
 const pra=n=>"pra".repeat(Math.max(0,n));
 const pokolen=n=>n===1?"pokolenie":(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?"pokolenia":"pokoleń");
 function kinW(g){return (m,f)=>g==="K"?f:g==="M"?m:m+"/"+f;}
@@ -18,7 +20,7 @@ function kinWord(r,g,bg){const w=kinW(g),{da,db,half}=r;
   if(!da&&!db)return "ta sama osoba";
   if(db===0)return da===1?w("syn","córka"):pra(da-2)+w("wnuk","wnuczka");
   if(da===0)return db===1?w("ojciec","matka"):pra(db-2)+w("dziadek","babcia");
-  if(da===1&&db===1)return half?w("przyrodni brat","przyrodnia siostra"):w("brat","siostra");
+  if(da===1&&db===1)return half?w("przyrodni brat","przyrodnia siostra"):w("brat","siostra")+(r.unk?" (nie znamy obojga rodziców)":"");
   if(da===1)return db===2?w("wujek","ciocia"):w("brat","siostra")+" "+pra(db-3)+"dziadka lub "+pra(db-3)+"babci";
   if(db===1){if(da===2)return bg==="K"?w("siostrzeniec","siostrzenica"):bg==="M"?w("bratanek","bratanica"):w("bratanek/siostrzeniec","bratanica/siostrzenica");
     return pra(da-3)+w("wnuk","wnuczka")+" rodzeństwa";}

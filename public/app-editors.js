@@ -25,13 +25,16 @@ function familySheet(f){
   document.querySelectorAll('input[name=fColor]').forEach(r=>{const mark=()=>document.querySelectorAll('input[name=fColor]').forEach(x=>x.nextElementSibling.style.outline=x.checked?"3px solid #16244a":"none");r.addEventListener("change",mark);mark();});
 }
 
-let editing=null;
+let editing=null,photoJob=null; // photoJob: zdjęcie w trakcie wczytywania ({ed: którego formularza dotyczy, p: obietnica})
 const SIM_FORM_FIELDS=["first","last","fam","age","asp","gender","parents","dead","cause","grave","diedRound","photo"];
 function simSheet(s){
+  photoJob=null;
   editing=JSON.parse(JSON.stringify(s));
   Object.defineProperty(editing,"_existed",{value:!!sim(s.id),enumerable:false});
   const others=S.sims.filter(o=>o.id!==s.id);
-  const opts=(v)=>`<option value="">— brak —</option>`+others.filter(o=>!isDeadSim(o)||o.id===v).map(o=>`<option value="${o.id}" ${v===o.id?"selected":""}>${esc(full(o))}</option>`).join("");
+  // Rodzicem nie może być potomek (ani dziecko, któremu właśnie dodajemy rodzica); już zapisana wartość zostaje widoczna.
+  const no=noParents(s),pOpts=v=>opts(v,o=>!no.has(o.id)||o.id===v);
+  const opts=(v,ok)=>`<option value="">— brak —</option>`+others.filter(o=>(!isDeadSim(o)||o.id===v)&&(!ok||ok(o))).map(o=>`<option value="${o.id}" ${v===o.id?"selected":""}>${esc(full(o))}</option>`).join("");
   const isNew=!sim(s.id);
   sheet(`<form data-form="sim" style="display:flex;flex-direction:column;gap:12px">
   <div class="row"><label class="photo" for="simPhoto" id="photoBtn" style="${avStyle(s.photo,simColor(s))}" aria-label="Zmień zdjęcie">${s.photo?"":esc(ini(s.first+" "+s.last))}</label>
@@ -43,7 +46,7 @@ function simSheet(s){
   <div class="row"><label class="f">Płeć<select id="sGender"><option value="">—</option><option value="K" ${s.gender==="K"?"selected":""}>Kobieta</option><option value="M" ${s.gender==="M"?"selected":""}>Mężczyzna</option></select></label>
   <label class="f">Aspiracja<select id="sAsp">${ASP.map(a=>`<option ${s.asp===a?"selected":""}>${a}</option>`).join("")}</select></label></div>
   <h2 style="margin-top:4px">Relacje</h2>
-  <div class="row"><label class="f">Matka / rodzic 1<select id="sP1">${opts(s.parents[0])}</select></label><label class="f">Ojciec / rodzic 2<select id="sP2">${opts(s.parents[1])}</select></label></div>
+  <div class="row"><label class="f">Matka / rodzic 1<select id="sP1">${pOpts(s.parents[0])}</select></label><label class="f">Ojciec / rodzic 2<select id="sP2">${pOpts(s.parents[1])}</select></label></div>
   <label class="f">Małżonek<select id="sSpouse">${opts(s.spouse)}</select></label>
   <label class="check" style="flex:none"><input type="checkbox" id="sDead" ${isDeadSim(s)?"checked":""}><span>Sim nie żyje</span></label>
   <div id="deadBox" class="row" ${isDeadSim(s)?"":"hidden"}><label class="f">Przyczyna<input type="text" id="sCause" value="${esc(s.cause)}" placeholder="np. starość, pożar"></label>
@@ -53,12 +56,24 @@ function simSheet(s){
   ${isNew?"":`<button type="button" class="btn danger" data-act="delSim" data-confirm="0">Usuń Sima</button>`}
   </form>`);
   $("#sDead").addEventListener("change",e=>{const on=e.target.checked;$("#deadBox").hidden=!on;if(on&&!$("#sRound").value)$("#sRound").value=S.round;});
-  $("#simPhoto").addEventListener("change",e=>{const file=e.target.files[0];if(file)resizePhoto(file).then(d=>{editing.photo=d;const b=$("#photoBtn");b.style.setProperty("--c",`url('${d}')`);b.textContent="";}).catch(()=>toast("Nie udało się wczytać zdjęcia. Spróbuj pliku JPG lub PNG."));});
+  $("#simPhoto").addEventListener("change",e=>{const file=e.target.files[0];if(!file)return;
+    // Wynik trafia tylko do formularza, w którym wybrano zdjęcie, i tylko dla ostatnio wybranego pliku.
+    const job={ed:editing};photoJob=job;job.p=resizePhoto(file).then(d=>{if(photoJob!==job||editing!==job.ed)return;job.ed.photo=d;const b=$("#photoBtn");if(b){b.style.setProperty("--c",`url('${d}')`);b.textContent="";}})
+      .catch(()=>{if(photoJob===job)toast("Nie udało się wczytać zdjęcia. Spróbuj pliku JPG lub PNG.");}).finally(()=>{if(photoJob===job)photoJob=null;});
+    e.target.value="";});
 }
 function resizePhoto(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const c=document.createElement("canvas"),z=256;c.width=c.height=z;const m=Math.min(img.width,img.height);c.getContext("2d").drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,z,z);res(c.toDataURL("image/jpeg",.82));};img.onerror=rej;img.src=r.result;};r.onerror=rej;r.readAsDataURL(file);});}
 
+// Kto nie może być rodzicem Sima s: jego potomkowie, a dla nowego rodzica — jego przyszłe dziecko i potomkowie tego dziecka.
+function noParents(s){const r=desSet(s.id),of=s._rel&&(s._rel.type==="mother"||s._rel.type==="father")&&s._rel.of;if(of){r.add(of);desSet(of).forEach(x=>r.add(x));}return r;}
 function saveSim(){
   const e=editing;
+  // Zdjęcie jeszcze się wczytuje — zapis poczeka na nie.
+  if(photoJob&&photoJob.ed===e){const b=document.querySelector('form[data-form="sim"] .btn.primary');if(b){b.disabled=true;b.textContent="Wczytuję zdjęcie…";}
+    photoJob.p.then(()=>{if(b&&b.isConnected&&editing===e){b.disabled=false;b.textContent="Zapisz";saveSim();}});return;}
+  const p1=$("#sP1").value,p2=$("#sP2").value;
+  if(p1&&p1===p2)return toast("Matka i ojciec to ta sama osoba — wybierz dwie różne.");
+  const no=noParents(e);if(no.has(p1)||no.has(p2))return toast("Potomek nie może być rodzicem: "+full(sim(no.has(p1)?p1:p2)));
   e.first=$("#sFirst").value.trim();e.last=$("#sLast").value.trim();e.fam=$("#sFam").value;e.age=$("#sAge").value;e.asp=$("#sAsp").value;e.gender=$("#sGender").value;const rel=e._rel;delete e._rel;
   e.parents=[$("#sP1").value,$("#sP2").value];const isDead=$("#sDead").checked;e.dead=isDead;e.cause=isDead?$("#sCause").value.trim():"";e.grave=isDead?$("#sGrave").value.trim():"";e.diedRound=isDead?$("#sRound").value:"";
   const newSpouse=$("#sSpouse").value;
