@@ -46,6 +46,9 @@ h2{font-size:17px;font-weight:800}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn.icon{width:44px;padding:0}
 :focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+[hidden]{display:none!important}
+form>label.f,.panel>label.f{flex:none}
+.syncChip{position:fixed;right:10px;bottom:calc(78px + env(safe-area-inset-bottom,0px));z-index:15;border:0;border-radius:99px;padding:8px 14px;min-height:36px;background:#b45309;color:#fff;font:800 13px var(--font);box-shadow:0 4px 12px rgba(0,0,0,.3);cursor:pointer}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;color:var(--ink2);min-width:0;flex:1 1 140px}
 input[type=text],input[type=number],select,textarea{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:rgba(255,255,255,.9);color:var(--navy);font-weight:600}
 textarea{resize:vertical;line-height:1.5}

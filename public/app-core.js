@@ -1,5 +1,5 @@
 "use strict";
-const BUILD="26 (21.12.2026)";
+const BUILD="27 (22.12.2026)";
 
 /* ================= DANE ================= */
 const AGES=["Niemowlę","Dziecko","Nastolatek","Młody dorosły","Dorosły","Senior"];
@@ -101,23 +101,31 @@ function persist(){return new Promise(res=>{if(!db)return res(false);try{const t
   o.put(S,"state");o.put({rev:SY.rev,dirty:SY.dirty,sent:SY.sent},"sync");t.oncomplete=()=>res(true);t.onerror=t.onabort=()=>res(false);}catch(e){res(false);}});}
 // save(ms) — ms: opóźnienie wysyłki na serwer (dłuższe przy pisaniu tekstu, żeby nie wysyłać całego stanu co chwilę).
 // Zmiana jest oznaczana jako niewysłana od razu (nie po zapisie), żeby wczytanie z serwera w tej samej chwili jej nie skasowało.
-function save(ms){SY.dirty=true;SY.gen++;clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;flushLocal();schedulePush(ms);},250);}
+function save(ms){SY.dirty=true;SY.gen++;syncUI();clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;flushLocal();schedulePush(ms);},250);}
 async function flushLocal(){if(!(await persist()))toast("Nie udało się zapisać danych na telefonie — sprawdź wolne miejsce.");}
 
 /* ================= SERWER (synchronizacja) ================= */
 // Dane trzymane na serwerze (Cloudflare D1). Telefon ma kopię roboczą — działa bez internetu i wysyła zmiany, gdy sieć wróci.
 // sent: skróty wysłanych stanów, na które nie przyszła odpowiedź — po nich poznajemy własny zapis na serwerze.
-const SY={rev:0,dirty:false,gen:0,busy:false,last:"",sent:[]};let pushT=0;
-const MAX_BACKUPS=8,MAX_SENT=20;
+const SY={rev:0,dirty:false,gen:0,busy:false,last:"",sent:[],fail:false};let pushT=0;
+const MAX_BACKUPS=15,MAX_SENT=20;
 function hashStr(s){let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677);}
   a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);
   return s.length+"-"+(4294967296*(2097151&b)+(a>>>0)).toString(36);}
 function schedulePush(ms){clearTimeout(pushT);pushT=setTimeout(push,ms??1500);}
 function hasData(x){return !!x&&((x.families||[]).length>0||(x.sims||[]).length>0);}
 // Kopie lokalne: przed każdym nadpisaniem danych na telefonie (serwer, import, czyszczenie) — do przywrócenia w Notatniku.
-async function addBackup(state,why){if(!hasData(state))return;const copy=JSON.parse(JSON.stringify(state)),l=(await idbGet("backups"))||[];
-  l.unshift({at:new Date().toISOString(),why,round:copy.round,n:(copy.families||[]).length,state:copy});
-  await idbPut("backups",l.slice(0,MAX_BACKUPS));}
+// Migawka powstaje od razu (przed pierwszym await), więc wywołujący może zmieniać dane bez czekania; zapisy idą po kolei.
+let bkQ=Promise.resolve();
+function addBackup(state,why){if(!hasData(state))return Promise.resolve();const copy=JSON.parse(JSON.stringify(state)),at=new Date().toISOString();
+  return bkQ=bkQ.then(async()=>{const l=(await idbGet("backups"))||[];l.unshift({at,why,round:copy.round,n:(copy.families||[]).length,state:copy});
+    if(!(await idbPut("backups",l.slice(0,MAX_BACKUPS))))toast("Nie udało się zapisać kopii na telefonie — sprawdź wolne miejsce.");}).catch(()=>{});}
+// Informacja o niewysłanych zmianach: znacznik nad zakładkami (gdy wysyłka się nie udaje) i opis w Notatniku.
+function syncText(){return !SY.dirty?"✓ Wszystkie zmiany są zapisane na serwerze.":!navigator.onLine?"⚠ Brak internetu — zmiany są na telefonie i wyślą się po powrocie sieci."
+  :SY.fail?"⚠ Serwer nie przyjął zmian — są bezpieczne na telefonie, aplikacja ponawia wysyłkę.":"Wysyłam zmiany na serwer…";}
+function syncUI(){const bad=SY.dirty&&(SY.fail||!navigator.onLine);let c=$("#syncChip");
+  if(!c&&bad){c=document.createElement("button");c.id="syncChip";c.className="syncChip";c.dataset.act="go";c.dataset.v="notes";c.textContent="⚠ Zmiany niewysłane";document.body.append(c);}
+  if(c)c.hidden=!bad;const i=$("#syncInfo");if(i)i.textContent=syncText();const b=$("#syncNow");if(b)b.hidden=!SY.dirty;}
 // Kopia tylko gdy telefon ma coś, czego nie ma na serwerze (niewysłane zmiany, pierwsza synchronizacja albo cofnięty serwer) —
 // zwykłe wczytanie nowszych danych nie wypycha z listy ważnych kopii (np. „przed wyczyszczeniem”).
 // Otwarte formularze zostają (zapis szuka rekordów po id); znikają tylko te, których rekord usunięto.
@@ -126,11 +134,11 @@ async function takeServer(r,msg){const old=SY.dirty||SY.rev===0||r.rev<SY.rev?S:
   S=r.state;migrateS();SY.rev=r.rev;SY.dirty=false;SY.sent=[];SY.last=JSON.stringify(S);
   if(typeof closeStaleSheets==="function")closeStaleSheets();if(typeof render==="function")render();
   if(old)await addBackup(old,"przed wczytaniem z serwera");
-  await persist();if(msg)toast(msg);}
+  await persist();SY.fail=false;syncUI();if(msg)toast(msg);}
 // Na serwerze jest stan, który sami wysłaliśmy (odpowiedź zginęła w sieci) — to nie konflikt, przejmujemy tylko numer wersji.
 async function adoptOwn(d){const srv=JSON.stringify(d.state),cur=JSON.stringify(S);
   if(srv!==cur&&!SY.sent.includes(hashStr(srv)))return false;
-  SY.rev=d.rev;SY.sent=[];SY.last=srv;SY.dirty=srv!==cur;await persist();if(SY.dirty)schedulePush(300);return true;}
+  SY.rev=d.rev;SY.sent=[];SY.last=srv;SY.dirty=srv!==cur;SY.fail=false;await persist();syncUI();if(SY.dirty)schedulePush(300);return true;}
 // Serwer ma inną wersję niż telefon, a telefon ma własne niewysłane zmiany — decyduje użytkownik, nic nie znika po cichu.
 // Numer wersji na serwerze może być też NIŻSZY niż w telefonie (przywrócona starsza kopia bazy) — również pytamy.
 let asking=false;
@@ -150,7 +158,7 @@ async function resolveConflict(d){
 async function push(opts){
   if(SY.busy||asking){schedulePush(800);return;}if(!SY.dirty||!navigator.onLine)return;
   const cur=JSON.stringify(S);
-  if(cur===SY.last){SY.dirty=false;persist();return;} // nic się nie zmieniło od ostatniej wysyłki
+  if(cur===SY.last){SY.dirty=false;SY.fail=false;persist();syncUI();return;} // nic się nie zmieniło od ostatniej wysyłki
   const body=JSON.stringify({state:S,baseRev:SY.rev}),h=hashStr(cur);
   SY.busy=true;const gen=SY.gen;let conflict=null;
   SY.sent=[h,...SY.sent.filter(x=>x!==h)].slice(0,MAX_SENT);persist();
@@ -158,11 +166,11 @@ async function push(opts){
     // Przy chowaniu aplikacji: keepalive (działa tylko do ~64 KB, większe dane wyślą się po powrocie).
     const r=await fetch("/api/state",{method:"PUT",headers:{"content-type":"application/json"},body,keepalive:!!bg&&new Blob([body]).size<60000});
     const d=await r.json().catch(()=>({}));
-    if(r.ok&&d.rev){SY.rev=d.rev;SY.last=cur;SY.sent=[];if(SY.gen===gen)SY.dirty=false;await persist();}
+    if(r.ok&&d.rev){SY.rev=d.rev;SY.last=cur;SY.sent=[];SY.fail=false;if(SY.gen===gen)SY.dirty=false;await persist();}
     else if(r.status===409&&d.state)conflict=d;
     else if(r.status===409){SY.rev=0;schedulePush(1500);} // baza na serwerze jest pusta — wyślij dane z telefonu od nowa
-    else schedulePush(15000);
-  }catch(e){schedulePush(15000);}finally{SY.busy=false;}
+    else{SY.fail=true;schedulePush(15000);}
+  }catch(e){SY.fail=true;schedulePush(15000);}finally{SY.busy=false;syncUI();}
   // Konflikt rozstrzygamy tylko przy widocznej aplikacji; w tle zmiany czekają (dirty) do następnego pull().
   if(conflict){if(document.visibilityState==="visible")await resolveConflict(conflict);return;}
   if(SY.dirty&&SY.gen!==gen)schedulePush(500);
@@ -180,9 +188,10 @@ async function pull(){
       if(SY.dirty||d.rev<SY.rev||(SY.rev===0&&hasData(S)))return resolveConflict(d);
       await takeServer(d,SY.rev?"Wczytano aktualne dane z serwera.":"");return;}
     if(SY.dirty)push();
-  }catch(e){if(SY.dirty)schedulePush(15000);}
+  }catch(e){if(SY.dirty){SY.fail=true;syncUI();schedulePush(15000);}}
 }
-addEventListener("online",()=>{pull();});
+addEventListener("online",()=>{syncUI();pull();});
+addEventListener("offline",()=>syncUI());
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")return pull();
   if(saveT){clearTimeout(saveT);saveT=0;flushLocal();}
   if(SY.dirty){clearTimeout(pushT);push({bg:true});}});
@@ -207,8 +216,20 @@ let toastT=0;function toast(m){let t=$(".toast");if(!t){t=document.createElement
 /* ================= STAN WIDOKU ================= */
 let view="home",curFam=null,sel=0,rotation=0,treeFam="all";
 const app=$("#app");
+// Przycisk „Wstecz” telefonu: zamyka okno/formularz albo wraca do poprzedniego ekranu, dopiero z karuzeli wychodzi z aplikacji.
+// Historia przeglądarki ma tyle wpisów, ile poziomów jest otwartych (depth). Wpisy dokładamy po dotknięciu użytkownika,
+// bo Chrome pomija przy „Wstecz” wpisy dodane bez niego; nadmiarowe (po zamknięciu przyciskiem) są zdejmowane po cichu.
+let histD=(history.state&&history.state.d)||0,histMove=0,histT=0,famFrom="home";
+const depth=()=>(view==="home"?0:view==="family"&&famFrom!=="home"?2:1)+($(".sheetBg")?1:0);
+function syncHist(){clearTimeout(histT);histT=setTimeout(()=>{if(histMove)return;const want=depth();
+  while(histD<want)history.pushState({d:++histD},"");
+  if(histD>want){histMove=setTimeout(()=>{histMove=0;histD=(history.state&&history.state.d)||0;syncHist();},1000);history.go(want-histD);}},0);}
+addEventListener("popstate",e=>{histD=(e.state&&e.state.d)||0;if(!S)return;
+  if(histMove){clearTimeout(histMove);histMove=0;}
+  else if(histD<depth()){if($(".sheetBg"))askCloseSheet();else go(view==="family"?famFrom:"home");}
+  syncHist();});
 function go(v){view=v;render();window.scrollTo(0,0);}
 function render(){
   document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-current",(b.dataset.v===(view==="family"?"home":view))?"page":"false"));
-  ({home:renderHome,family:renderFamily,compare:renderCompare,tree:renderTree,cemetery:renderCemetery,notes:renderNotes})[view]();
+  ({home:renderHome,family:renderFamily,compare:renderCompare,tree:renderTree,cemetery:renderCemetery,notes:renderNotes})[view]();syncHist();
 }

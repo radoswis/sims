@@ -368,6 +368,50 @@ try {
     ok(p.errors.length === 0, "bez błędów" + (p.errors.length ? ": " + p.errors.join(" | ") : ""));
     await p.context().close();
   }
+  console.log("Formularze, „Wstecz”, kopie i liczniki (przegląd 22.12.2026)");
+  {
+    await setServer({ round: 3, families: [fam("A", { status: "done" }), fam("B")], sims: [simO("a", { fam: "fA", asp: "" }), simO("k", { fam: "fA", age: "Dziecko", dead: true })] });
+    const p = await page(); let answer = true; p.removeAllListeners("dialog"); p.on("dialog", d => { p.dialogs.push(d.message()); answer ? d.accept() : d.dismiss(); });
+    const has = s => p.locator(s).count(), back = async () => { await p.evaluate(() => history.back()); await p.waitForTimeout(150); };
+    await p.evaluate(() => simSheet(sim("a")));
+    ok(!(await p.isVisible("#sCause")), "pola śmierci ukryte u żywego Sima");
+    await p.check("#sDead"); ok(await p.isVisible("#sCause") && await p.inputValue("#sRound") === "3", "pola śmierci po zaznaczeniu, z bieżącą rundą");
+    await p.fill("#sRound", "99"); await p.click("form[data-form=sim] .btn.primary"); ok(await has("form[data-form=sim]") === 1 && await p.evaluate(() => !sim("a").dead), "śmierć w przyszłej rundzie odrzucona");
+    answer = false; await p.mouse.click(5, 5); ok(p.dialogs.length === 1 && await has("form[data-form=sim]") === 1, "dotknięcie tła pyta i nie gubi wpisanych danych");
+    await back(); ok(p.dialogs.length === 2 && await has("form[data-form=sim]") === 1, "„Wstecz” też pyta");
+    await p.uncheck("#sDead"); await p.click("form[data-form=sim] .btn.primary"); ok(await p.evaluate(() => sim("a").asp === "" && !sim("a").dead) && await has(".sheetBg") === 0, "zapis nie zmienia pustej aspiracji");
+    await p.evaluate(() => simSheet(sim("a"))); await p.mouse.click(5, 5); ok(p.dialogs.length === 2 && await has(".sheetBg") === 0, "nietknięty formularz zamyka się bez pytania");
+    // Wstecz
+    await p.click("nav button[data-v=compare]"); await p.locator(".cmpFamBtn").first().click(); await p.locator("[data-act=editFamily]").click();
+    const v = []; for (let i = 0; i < 3; i++) { await back(); v.push(await p.evaluate(() => view + document.querySelectorAll(".sheetBg").length)); }
+    ok(v.join() === "family0,compare0,home0" && await p.evaluate(() => !(history.state && history.state.d)), "„Wstecz”: formularz → karta → Porównanie → karuzela → " + v.join());
+    await p.click("nav button[data-v=compare]"); await p.locator(".cmpSqBtn").first().click(); await back();
+    ok(await has("#roundSheet") === 0, "„Wstecz” zamyka okno rundy (szybko)");
+    await p.click("nav button[data-v=tree]"); await p.waitForTimeout(100); await p.click("nav button[data-v=home]"); await p.waitForTimeout(200);
+    ok(await p.evaluate(() => !(history.state && history.state.d)), "powrót przyciskiem nie zostawia zbędnych wpisów — kolejne „Wstecz” od razu wychodzi");
+    await p.click("nav button[data-v=compare]"); await p.locator(".cmpSqBtn").first().click(); await p.waitForTimeout(100); await back();
+    ok(await has("#roundSheet") === 0 && await p.evaluate(() => view) === "compare", "„Wstecz” zamyka okno rundy");
+    // Liczniki
+    ok(await p.evaluate(() => { const g = f => (renderRoundSquare(f, 3).match(/#e0a640/g) || []).length; return g(fam("fB")) === 0 && g(fam("fA")) === 4; }), "nierozpoczęta rodzina ma 0 rozegranych dni");
+    ok(await p.evaluate(() => { markDay(fam("fA"), "births", 3, 1, true); openRoundModal("fA", 3); const t = $("#roundSheet").innerText; closeRoundModal(); return !/Dzieci w rodzinie/.test(t); }), "zmarłe dzieci poza listą dzieci");
+    // Koniec rundy, studia, usuwanie
+    await p.evaluate(() => { startCollege(fam("fA"), 3, 2); markDay(fam("fA"), "colleges", 3, 2, true); fam("fB").status = "done"; go("home"); });
+    ok(await has(".badge-s") === 1, "S na karuzeli w rundzie pójścia na studia");
+    await p.click("[data-act=endRound]"); ok(await p.evaluate(() => S.round) === 3, "koniec rundy można anulować");
+    answer = true; await p.click("[data-act=endRound]"); ok(await p.evaluate(() => S.round) === 4 && await has(".badge-s") === 0 && await has(".ring-college") === 1, "w kolejnej rundzie bez fałszywego S, tok studiów widoczny");
+    await p.evaluate(() => { const c = { dataset: { confirm: "1" } }; editing = sim("a"); A.delSim(c); curFam = "fA"; A.delFamily(c); }); await p.waitForTimeout(400);
+    const bk = await p.evaluate(async () => (await idbGet("backups")).map(b => [b.why, b.round, b.state.sims.length, b.state.families.length].join("/")));
+    ok(bk.length === 3 && bk[2] === "przed zakończeniem rundy 3/3/2/2" && bk[1].endsWith("4/2/2") && bk[0].endsWith("4/1/2"), "kopie przed końcem rundy i usunięciami → " + bk.join("; "));
+    // Niewysłane zmiany
+    await p.waitForTimeout(1800); ok(!(await p.isVisible("#syncChip")), "bez ostrzeżenia, gdy wszystko wysłane");
+    await p.route("**/api/state", r => r.request().method() === "PUT" ? r.fulfill({ status: 500, body: "{}" }) : r.continue());
+    await p.evaluate(() => { S.hood = "z"; save(0); }); await p.waitForTimeout(700); ok(await p.isVisible("#syncChip"), "nieudana wysyłka → widoczne ostrzeżenie");
+    await p.click("#syncChip"); ok((await p.innerText("#syncInfo")).includes("Serwer nie przyjął"), "opis w Notatniku");
+    await p.unroute("**/api/state"); await p.click("#syncNow"); await p.waitForTimeout(500);
+    ok(!(await p.isVisible("#syncChip")) && (await p.innerText("#syncInfo")).startsWith("✓") && (await api("GET")).body.state.hood === "z", "„Wyślij teraz” wysyła i czyści ostrzeżenie");
+    ok(p.errors.filter(e => !/status of 500/.test(e)).length === 0, "bez błędów" + (p.errors.length ? ": " + p.errors.join(" | ") : ""));
+    await p.context().close();
+  }
 } finally {
   await browser.close(); server.close();
 }
