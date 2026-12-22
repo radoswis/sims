@@ -11,7 +11,7 @@ const A={
   setCompareRange:el=>{compareRangeStart=Math.max(1,+el.dataset.v);render();},
   openRoundModal:el=>openRoundModal(el.dataset.fam,+el.dataset.round),
   closeRoundModal:()=>closeRoundModal(),
-  openFamFromCompare:el=>{curFam=el.dataset.id;go("family");},
+  openFamFromCompare:el=>{curFam=el.dataset.id;famFrom="compare";go("family");},
   toggleRoundN:el=>{
     const f=fam(el.dataset.fam),round=+el.dataset.round,day=+el.dataset.day;
     if(!f)return;
@@ -32,8 +32,11 @@ const A={
     save();closeRoundModal();render();openRoundModal(f.id,round);
   },
   pick:el=>pick(+el.dataset.i),
-  play:()=>{const f=S.families[sel];if(f.status==="todo"){f.status="prog";save();}curFam=f.id;go("family");},
+  play:()=>{const f=S.families[sel];if(f.status==="todo"){f.status="prog";save();}curFam=f.id;famFrom="home";go("family");},
+  syncNow:()=>{if(!navigator.onLine)return toast("Brak internetu.");if(SY.dirty)schedulePush(0);else pull();},
   endRound:()=>{
+    if(!confirm(`Zakończyć rundę ${S.round} i zacząć rundę ${S.round+1}?\n\nStatusy, dni i zadania rodzin zostaną wyzerowane. Kopia sprzed zmiany będzie w Notatniku.`))return;
+    addBackup(S,"przed zakończeniem rundy "+S.round);
     S.round++;
     S.families.forEach(f=>{
       f.status="todo";f.day=1;
@@ -97,14 +100,14 @@ const A={
   pickSim:()=>pickSimSheet(),
   pickSimDo:el=>{const s=sim(el.dataset.id),f=fam(curFam);if(!s||!f)return;s.fam=f.id;save();closeSheet();render();toast(full(s)+" dołącza do: "+f.name);},
   openSim:el=>simSheet(sim(el.dataset.id)),
-  rmPhoto:()=>{photoJob=null;editing.photo="";const b=$("#photoBtn");b.style.setProperty("--c",simColor(editing));b.textContent=ini(editing.first+" "+editing.last);},
+  rmPhoto:()=>{photoJob=null;editing.photo="";const sb=$(".sheetBg");if(sb)sb.dataset.dirty="1";const b=$("#photoBtn");b.style.setProperty("--c",simColor(editing));b.textContent=ini(editing.first+" "+editing.last);},
   closeSheet:()=>closeSheet(),
   treeSel:el=>{if(dragged){dragged=false;return;}treeSel=el.dataset.id||null;treeCmp=null;kinQ="";render();},
   treeAdd:el=>treeAdd(el.dataset.v),
   zoom:el=>{const vp=$("#vp");zoomAt(+el.dataset.v,vp.clientWidth/2,vp.clientHeight/2);},
   fit:()=>{fitTree();applyT();},
-  delSim:el=>confirmTap(el,"Na pewno usunąć?",()=>{const id=editing.id;S.sims=S.sims.filter(s=>s.id!==id);S.sims.forEach(o=>{if(o.spouse===id)o.spouse="";o.romances=o.romances.filter(x=>x!==id);o.ex=(o.ex||[]).filter(x=>x!==id);o.parents=o.parents.map(p=>p===id?"":p);});save();closeSheet();render();toast("Usunięto Sima");}),
-  delFamily:el=>confirmTap(el,"Na pewno? Simowie zostaną bez rodziny",()=>{const id=curFam;S.families=S.families.filter(f=>f.id!==id);S.sims.forEach(s=>{if(s.fam===id)s.fam="";});save();closeSheet();sel=0;go("home");toast("Usunięto rodzinę");}),
+  delSim:el=>confirmTap(el,"Na pewno usunąć?",()=>{const id=editing.id;addBackup(S,"przed usunięciem Sima: "+full(sim(id)));S.sims=S.sims.filter(s=>s.id!==id);S.sims.forEach(o=>{if(o.spouse===id)o.spouse="";o.romances=o.romances.filter(x=>x!==id);o.ex=(o.ex||[]).filter(x=>x!==id);o.parents=o.parents.map(p=>p===id?"":p);});save();closeSheet();render();toast("Usunięto Sima (kopia w Notatniku)");}),
+  delFamily:el=>confirmTap(el,"Na pewno? Simowie zostaną bez rodziny",()=>{const id=curFam;addBackup(S,"przed usunięciem rodziny: "+(fam(id)||{}).name);S.families=S.families.filter(f=>f.id!==id);S.sims.forEach(s=>{if(s.fam===id)s.fam="";});save();closeSheet();sel=0;go("home");toast("Usunięto rodzinę (kopia w Notatniku)");}),
   export:()=>downloadJSON(S,"runda"+S.round),
   clearAll:el=>confirmTap(el,"Na pewno? Dane trafią do kopii",async()=>{await addBackup(S,"przed wyczyszczeniem");S={v:1,hood:S.hood||"Miłowo",round:1,families:[],sims:[],rules:"",lots:[]};save();sel=0;go("home");toast("Wyczyszczono dane (kopia w Notatniku)");}),
   restoreBackup:el=>confirmTap(el,"Na pewno przywrócić?",async()=>{const l=(await idbGet("backups"))||[],b=l[+el.dataset.i];if(!b)return toast("Nie znaleziono kopii.");
@@ -137,7 +140,7 @@ document.addEventListener("submit",e=>{e.preventDefault();const t=e.target.datas
     save();closeSheet();render();toast("Zapisano rodzinę "+name);}
   if(t==="sim"){if(!$("#sFirst").value.trim()){$("#sFirst").focus();return;}saveSim();}
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSheet();if(view!=="home"||document.querySelector(".sheetBg")||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const n=S.families.length;if(!n)return;
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$(".sheetBg"))askCloseSheet();if(view!=="home"||document.querySelector(".sheetBg")||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const n=S.families.length;if(!n)return;
   if(e.key==="ArrowRight")pick((sel+1)%n);if(e.key==="ArrowLeft")pick((sel-1+n)%n);});
 let rz=0;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(view==="home")sizeStage();if(view==="tree"){applyT();}},120);});
 

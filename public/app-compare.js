@@ -73,7 +73,7 @@ function renderRoundSquare(f, round) {
   const isCur = round === S.round;
   const isPast = round < S.round;
   const before = f.since > 0 && round < f.since; // rodziny jeszcze nie było
-  const playedDays = before ? 0 : isPast ? 4 : (isCur ? (f.status === "done" ? 4 : (f.day || 1)) : 0);
+  const playedDays = before ? 0 : isPast ? 4 : (isCur ? (f.status === "done" ? 4 : f.status === "todo" ? 0 : (f.day || 1)) : 0);
 
   // Kolory 4 boków (zgodnie ze wskazówkami: 1=góra, 2=prawo, 3=dół, 4=lewo)
   const d1Color = playedDays >= 1 ? "#e0a640" : "#d8e2ee";
@@ -138,7 +138,7 @@ function openRoundModal(famId, round) {
   const diffRounds = S.round - round;
 
   // Dzieci z tej rodziny
-  const kids = S.sims.filter(s => s.fam === f.id && (s.age === "Niemowlę" || s.age === "Dziecko" || s.age === "Nastolatek"));
+  const kids = S.sims.filter(s => s.fam === f.id && !isDeadSim(s) && (s.age === "Niemowlę" || s.age === "Dziecko" || s.age === "Nastolatek"));
 
   const overlay = document.createElement("div");
   overlay.className = "sheetBg";
@@ -197,10 +197,12 @@ function openRoundModal(famId, round) {
   </div>`;
 
   document.body.append(overlay);
+  syncHist();
   overlay.querySelector(".sheet").focus({ preventScroll: true });
 }
 
 function closeRoundModal() {
   const el = document.getElementById("roundSheet");
   if (el) el.remove();
+  syncHist();
 }

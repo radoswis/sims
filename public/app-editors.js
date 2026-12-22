@@ -2,8 +2,11 @@
 
 /* ================= ARKUSZE ================= */
 function sheet(html){closeSheet();const bg=document.createElement("div");bg.className="sheetBg";bg.innerHTML=`<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
-  bg.addEventListener("click",e=>{if(e.target===bg)closeSheet();});document.body.append(bg);const h=bg.querySelector(".sheet");h.tabIndex=-1;h.focus({preventScroll:true});return bg;}
-function closeSheet(){document.querySelectorAll(".sheetBg").forEach(x=>x.remove());}
+  const mark=e=>{if(e.target.closest("form"))bg.dataset.dirty="1";};bg.addEventListener("input",mark);bg.addEventListener("change",mark);
+  bg.addEventListener("click",e=>{if(e.target===bg)askCloseSheet();});document.body.append(bg);syncHist();const h=bg.querySelector(".sheet");h.tabIndex=-1;h.focus({preventScroll:true});return bg;}
+// Zamknięcie przypadkowe (tło, Escape, „Wstecz”): przy wpisanych danych najpierw pytamy.
+function askCloseSheet(){if(document.querySelector('.sheetBg[data-dirty="1"]')&&!confirm("Zamknąć bez zapisywania? Wpisane dane przepadną."))return false;closeSheet();return true;}
+function closeSheet(){document.querySelectorAll(".sheetBg").forEach(x=>x.remove());syncHist();}
 // Po wczytaniu danych z serwera: zamknij tylko arkusze, których rekordu już nie ma (wpisane dane w pozostałych zostają).
 function closeStaleSheets(){
   const ff=document.querySelector('form[data-form="family"]');
@@ -36,7 +39,7 @@ function simSheet(s){
   const no=noParents(s),pOpts=v=>opts(v,o=>!no.has(o.id)||o.id===v);
   const opts=(v,ok)=>`<option value="">— brak —</option>`+others.filter(o=>(!isDeadSim(o)||o.id===v)&&(!ok||ok(o))).map(o=>`<option value="${o.id}" ${v===o.id?"selected":""}>${esc(full(o))}</option>`).join("");
   const isNew=!sim(s.id);
-  sheet(`<form data-form="sim" style="display:flex;flex-direction:column;gap:12px">
+  sheet(`<form data-form="sim" novalidate style="display:flex;flex-direction:column;gap:12px">
   <div class="row"><label class="photo" for="simPhoto" id="photoBtn" style="${avStyle(s.photo,simColor(s))}" aria-label="Zmień zdjęcie">${s.photo?"":esc(ini(s.first+" "+s.last))}</label>
   <input type="file" id="simPhoto" accept="image/*" hidden>
   <div style="min-width:0;flex:1"><h2>${isNew?"Nowy Sim":esc(full(s))}</h2><span class="muted small">Dotknij koła, by dodać zdjęcie</span>${s.photo?`<br><button type="button" class="btn ghost" data-act="rmPhoto" style="min-height:36px;margin-top:6px">Usuń zdjęcie</button>`:""}</div></div>
@@ -44,13 +47,13 @@ function simSheet(s){
   <div class="row"><label class="f">Rodzina<select id="sFam"><option value="">— bez rodziny —</option>${S.families.map(f=>`<option value="${f.id}" ${s.fam===f.id?"selected":""}>${esc(f.name)}</option>`).join("")}</select></label>
   <label class="f">Wiek<select id="sAge">${AGES.map(a=>`<option ${s.age===a?"selected":""}>${a}</option>`).join("")}</select></label></div>
   <div class="row"><label class="f">Płeć<select id="sGender"><option value="">—</option><option value="K" ${s.gender==="K"?"selected":""}>Kobieta</option><option value="M" ${s.gender==="M"?"selected":""}>Mężczyzna</option></select></label>
-  <label class="f">Aspiracja<select id="sAsp">${ASP.map(a=>`<option ${s.asp===a?"selected":""}>${a}</option>`).join("")}</select></label></div>
+  <label class="f">Aspiracja<select id="sAsp">${(ASP.includes(s.asp)?ASP:[s.asp,...ASP]).map(a=>`<option value="${esc(a)}" ${s.asp===a?"selected":""}>${esc(a)||"—"}</option>`).join("")}</select></label></div>
   <h2 style="margin-top:4px">Relacje</h2>
   <div class="row"><label class="f">Matka / rodzic 1<select id="sP1">${pOpts(s.parents[0])}</select></label><label class="f">Ojciec / rodzic 2<select id="sP2">${pOpts(s.parents[1])}</select></label></div>
   <label class="f">Małżonek<select id="sSpouse">${opts(s.spouse)}</select></label>
   <label class="check" style="flex:none"><input type="checkbox" id="sDead" ${isDeadSim(s)?"checked":""}><span>Sim nie żyje</span></label>
   <div id="deadBox" class="row" ${isDeadSim(s)?"":"hidden"}><label class="f">Przyczyna<input type="text" id="sCause" value="${esc(s.cause)}" placeholder="np. starość, pożar"></label>
-  <label class="f" style="flex:0 1 110px">W rundzie<input type="number" id="sRound" value="${esc(s.diedRound||(isDeadSim(s)?S.round:""))}"></label>
+  <label class="f" style="flex:0 1 110px">W rundzie<input type="number" id="sRound" min="1" max="${S.round}" step="1" inputmode="numeric" value="${esc(s.diedRound||(isDeadSim(s)?S.round:""))}"></label>
   <label class="f" style="flex-basis:100%">Grób / urna<input type="text" id="sGrave" value="${esc(s.grave)}" placeholder="np. grób na parceli Park"></label></div>
   <div class="row between"><button type="button" class="btn" data-act="closeSheet">Anuluj</button><button class="btn primary">Zapisz</button></div>
   ${isNew?"":`<button type="button" class="btn danger" data-act="delSim" data-confirm="0">Usuń Sima</button>`}
@@ -73,6 +76,8 @@ function saveSim(){
     photoJob.p.then(()=>{if(b&&b.isConnected&&editing===e){b.disabled=false;b.textContent="Zapisz";saveSim();}});return;}
   const p1=$("#sP1").value,p2=$("#sP2").value;
   if(p1&&p1===p2)return toast("Matka i ojciec to ta sama osoba — wybierz dwie różne.");
+  const dr=$("#sRound").value;
+  if($("#sDead").checked&&dr!==""&&!(Number.isInteger(+dr)&&+dr>=1&&+dr<=S.round))return toast(S.round>1?"Runda śmierci musi być od 1 do "+S.round+".":"Runda śmierci: trwa dopiero runda 1.");
   const no=noParents(e);if(no.has(p1)||no.has(p2))return toast("Potomek nie może być rodzicem: "+full(sim(no.has(p1)?p1:p2)));
   e.first=$("#sFirst").value.trim();e.last=$("#sLast").value.trim();e.fam=$("#sFam").value;e.age=$("#sAge").value;e.asp=$("#sAsp").value;e.gender=$("#sGender").value;const rel=e._rel;delete e._rel;
   e.parents=[$("#sP1").value,$("#sP2").value];const isDead=$("#sDead").checked;e.dead=isDead;e.cause=isDead?$("#sCause").value.trim():"";e.grave=isDead?$("#sGrave").value.trim():"";e.diedRound=isDead?$("#sRound").value:"";

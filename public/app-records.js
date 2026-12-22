@@ -20,11 +20,12 @@ function renderNotes(){
   </div>
   <div class="panel"><h2>Kopia danych</h2>
     <p class="muted small" style="margin:0">Dane są zapisywane na serwerze (z codzienną kopią) i na tym telefonie, więc aplikacja działa też bez internetu. Plik kopii przyda się jako dodatkowe zabezpieczenie lub do przeniesienia danych.</p>
+    <div class="row between"><b class="small" id="syncInfo" role="status" style="flex:1">${syncText()}</b><button class="btn blue" id="syncNow" data-act="syncNow" ${SY.dirty?"":"hidden"}>Wyślij teraz</button></div>
     <div class="row"><button class="btn" data-act="export">Pobierz kopię</button><label class="btn" for="importFile" style="cursor:pointer">Wczytaj kopię</label><input type="file" id="importFile" accept="application/json,.json" hidden></div>
     <div class="row"><button class="btn danger" data-act="clearAll" data-confirm="0">Wyczyść wszystko</button></div>
   </div>
   <div class="panel"><h2>Kopie na tym telefonie</h2>
-    <p class="muted small" style="margin:0">Powstają automatycznie przed każdym nadpisaniem danych (wczytanie z serwera, import pliku, czyszczenie, przywrócenie). Trzymanych jest ${MAX_BACKUPS} ostatnich.</p>
+    <p class="muted small" style="margin:0">Powstają automatycznie przed każdym nadpisaniem danych lub usunięciem danych (wczytanie z serwera, import, czyszczenie, przywrócenie, usunięcie rodziny lub Sima, koniec rundy). Trzymanych jest ${MAX_BACKUPS} ostatnich.</p>
     <div class="list" id="bkList"><span class="muted small">Wczytuję…</span></div></div>
   <div class="panel"><div class="row between"><span><b>Wersja aplikacji</b><br><span class="muted small">Kompilacja ${BUILD}</span></span>
     <button class="btn blue" data-act="update">↻ Odśwież do najnowszej</button></div></div></div>`;

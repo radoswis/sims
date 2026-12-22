@@ -24,20 +24,20 @@ function renderHome(){
       const st=f.status==="prog"?"transparent":f.status==="done"?"rgba(44,133,71,.55)":"transparent";
       const bDays=getFamilyBirthDays(f);
       const col=getFamilyCollege(f);
+      const sDays=getFamilyCollegeDays(f); // S tylko w rundzie faktycznego pójścia na studia (tok pokazuje osobna obwódka)
       const badges=[];
       bDays.forEach(d=>{
-        const hasBoth=col&&col.startDay===d;
+        const hasBoth=sDays.includes(d);
         const angle=(DAY_ANGLES[d]||45)-(hasBoth?14:0);
         badges.push(`<span class="ring-badge badge-n" style="--angle:${angle}deg" title="Narodziny w dniu ${d}" aria-label="Narodziny w dniu ${d}">N</span>`);
       });
-      if(col){
-        const d=col.startDay||1;
+      sDays.forEach(d=>{
         const hasBoth=bDays.includes(d);
         const angle=(DAY_ANGLES[d]||45)+(hasBoth?14:0);
         badges.push(`<span class="ring-badge badge-s" style="--angle:${angle}deg" title="Pójście na studia w dniu ${d}" aria-label="Pójście na studia w dniu ${d}">S</span>`);
-      }
+      });
       const showRing=f.status==="prog"||(f.status==="done"&&badges.length)||badges.length;
-      const ringP=f.status==="done"?100:Math.min(4,Math.max(1,f.day||1))*25;
+      const ringP=f.status==="done"?100:f.status==="todo"?0:Math.min(4,Math.max(1,f.day||1))*25;
       html+=`<div class="slot" style="--a:${i*step}deg"><div class="counter"><button class="ball ${f.status==="done"?"done":""}" style="--st:${st}" data-act="pick" data-i="${i}" aria-pressed="${i===sel}" aria-label="Rodzina ${esc(f.name)}, ${ST[f.status][0]}${f.status==="prog"?", dzień "+(f.day||1)+" z 4":""}">
       ${showRing?`<span class="ring" style="--p:${ringP}%" aria-hidden="true"></span>`:""}
       ${col?`<span class="ring-college" style="--cp:${col.days*50}%" title="Studia: dzień ${col.days} z 2 (${col.years} lata)" aria-hidden="true"></span>`:""}
