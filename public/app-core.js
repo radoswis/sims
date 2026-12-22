@@ -1,5 +1,5 @@
 "use strict";
-const BUILD="27 (22.12.2026)";
+const BUILD="28 (22.12.2026)";
 
 /* ================= DANE ================= */
 const AGES=["Niemowlę","Dziecko","Nastolatek","Młody dorosły","Dorosły","Senior"];
@@ -10,8 +10,14 @@ const DEF_TASKS=["Kontrola budżetu","Randki","Narodziny","Studia"];
 const uid=()=>Math.random().toString(36).slice(2,9);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-const isBirthTask=t=>/narodzin|urodzen|ciąża|ciaza|poród|porod/i.test(t&&t.t||"");
-const isCollegeTask=t=>/studia|studiów|studiow|studenc/i.test(t&&t.t||"");
+// Zdarzenie zapisują tylko zadania ZACZYNAJĄCE się od tych słów — „Skończyć studia” czy „Prezent na narodziny” to zwykłe zadania.
+const isBirthTask=t=>/^[^\p{L}]*(narodziny|ciąża|ciaza|poród|porod)(?!\p{L})/iu.test(t&&t.t||"");
+const isCollegeTask=t=>/^[^\p{L}]*(pójście na |wyjazd na )?studia(?!\p{L})/iu.test(t&&t.t||"");
+// Dzień oglądany w karcie rodziny: po zakończeniu tury przeglądanie notatek z innych dni nie cofa postępu rodziny.
+let viewDay=0;
+const cardDay=f=>f.status==="done"&&viewDay?viewDay:f.day||1;
+// Zdarzenie w bieżącej rundzie oznacza, że tura trwa i doszła co najmniej do tego dnia.
+function touchTurn(f,day){if(f.status==="done")return;f.status="prog";f.day=Math.max(f.day||1,day||1);}
 
 function getFamilyBirthDays(f,round){
   const r=round||(S?S.round:1),days=new Set();
@@ -74,7 +80,7 @@ function sanitizeS(x){
     const cCol=c=>isObj(c)&&c.active?{active:true,startRound:cint(c.startRound,1,1e6,o.round),startDay:cint(c.startDay,1,4,1),days:cint(c.days,1,2,1)}:null;
     const c=cCol(f.college),cp=c?cCol(f.collegePrev):null;
     o.families.push({id,name:cstr(f.name)||"Rodzina",color:COLOR_RE.test(f.color)?f.color:COLORS[i%COLORS.length],status:ST[f.status]&&Object.hasOwn(ST,f.status)?f.status:"todo",
-      day:cint(f.day,1,4,1),tasks,bud0:cstr(f.bud0),bud:cstr(f.bud),notes,births:cDays(f.births),colleges:cDays(f.colleges),college:c,collegePrev:cp,since:cint(f.since,0,1e6,0)});});
+      day:f.status==="done"?4:cint(f.day,1,4,1),tasks,bud0:cstr(f.bud0),bud:cstr(f.bud),notes,births:cDays(f.births),colleges:cDays(f.colleges),college:c,collegePrev:cp,since:cint(f.since,0,1e6,0)});});
   const sids=new Set();
   (Array.isArray(x.sims)?x.sims:[]).filter(isObj).forEach(s=>{let id=cid(s.id)||uid();while(sids.has(id))id=uid();sids.add(id);
     const dead=isDeadSim(s),par=Array.isArray(s.parents)?s.parents:[];

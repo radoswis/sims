@@ -79,6 +79,14 @@ function saveSim(){
   const dr=$("#sRound").value;
   if($("#sDead").checked&&dr!==""&&!(Number.isInteger(+dr)&&+dr>=1&&+dr<=S.round))return toast(S.round>1?"Runda śmierci musi być od 1 do "+S.round+".":"Runda śmierci: trwa dopiero runda 1.");
   const no=noParents(e);if(no.has(p1)||no.has(p2))return toast("Potomek nie może być rodzicem: "+full(sim(no.has(p1)?p1:p2)));
+  // Nielogiczne relacje (bliscy krewni, zbyt młody wiek): pytamy tylko o to, co się zmienia.
+  const cur=sim(e.id),sp=$("#sSpouse").value,W=[],me={id:e.id,name:($("#sFirst").value.trim()+" "+$("#sLast").value.trim()).trim()||"Nowy Sim",age:$("#sAge").value,dead:$("#sDead").checked,parents:[p1,p2]};
+  const chg=!cur||cur.age!==me.age,of=e._rel&&sim(e._rel.of);
+  [p1,p2].forEach(p=>{if(p&&(chg||!cur.parents.includes(p)))W.push(warnParent(kinP(sim(p)),me));});
+  if(sp&&(chg||cur.spouse!==sp)){W.push(warnSpouse(me,kinP(sim(sp))));if(of&&no.has(sp))W.push(`${me.name} i ${full(sim(sp))} to bliscy krewni.`);}
+  if(of&&(e._rel.type==="mother"||e._rel.type==="father"))W.push(warnParent(me,kinP(of)));
+  if(of&&e._rel.type==="s"&&sp!==of.id)W.push(warnSpouse(me,kinP(of)));
+  if(!okWarn(W))return;
   e.first=$("#sFirst").value.trim();e.last=$("#sLast").value.trim();e.fam=$("#sFam").value;e.age=$("#sAge").value;e.asp=$("#sAsp").value;e.gender=$("#sGender").value;const rel=e._rel;delete e._rel;
   e.parents=[$("#sP1").value,$("#sP2").value];const isDead=$("#sDead").checked;e.dead=isDead;e.cause=isDead?$("#sCause").value.trim():"";e.grave=isDead?$("#sGrave").value.trim():"";e.diedRound=isDead?$("#sRound").value:"";
   const newSpouse=$("#sSpouse").value;

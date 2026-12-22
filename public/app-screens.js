@@ -90,8 +90,8 @@ function pick(i){
 /* ================= EKRAN: KARTA RODZINY ================= */
 function renderFamily(){
   const f=fam(curFam);if(!f)return go("home");
-  const key=S.round+"-"+f.day;
-  const prev=[1,2,3,4].filter(d=>d!==f.day&&(f.notes[S.round+"-"+d]||"").trim());
+  const day=cardDay(f),key=S.round+"-"+day;
+  const prev=[1,2,3,4].filter(d=>d!==day&&(f.notes[S.round+"-"+d]||"").trim());
   const members=S.sims.filter(s=>s.fam===f.id&&!isDeadSim(s));
   const col=getFamilyCollege(f);
   app.innerHTML=`<div class="wrap">
@@ -100,7 +100,7 @@ function renderFamily(){
     <div class="row between"><div><div class="muted small">Runda ${S.round}</div><h1>${esc(f.name)}</h1></div><span class="pill ${ST[f.status][1]}">${ST[f.status][0]}</span></div>
     <div class="seg" role="group" aria-label="Status">${Object.keys(ST).map(k=>`<button data-act="setStatus" data-v="${k}" aria-pressed="${f.status===k}">${ST[k][0]}</button>`).join("")}</div>
     <div><div class="muted small" style="margin-bottom:6px">Dzień tury</div>
-    <div class="seg" role="group" aria-label="Dzień tury">${[1,2,3,4].map(d=>`<button data-act="setDay" data-v="${d}" aria-pressed="${f.day===d}">Dzień ${d}</button>`).join("")}</div></div>
+    <div class="seg" role="group" aria-label="Dzień tury">${[1,2,3,4].map(d=>`<button data-act="setDay" data-v="${d}" aria-pressed="${day===d}">Dzień ${d}</button>`).join("")}</div></div>
   </div>
   ${col?`<div class="panel" style="background:rgba(224,242,254,.65);border:1px solid rgba(14,165,233,.35)">
     <div class="row between">
@@ -116,7 +116,7 @@ function renderFamily(){
     </div>
   </div>`:""}
   <div class="panel">
-    <h2>Notatki z dnia ${f.day}</h2>
+    <h2>Notatki z dnia ${day}</h2>
     <textarea id="note" rows="4" placeholder="Wydarzenia, urodziny, awanse…" data-bind="note">${esc(f.notes[key]||"")}</textarea>
     ${prev.length?`<div class="list">${prev.map(d=>`<div class="item small"><b style="white-space:nowrap">Dzień ${d}</b><span class="grow">${esc(f.notes[S.round+"-"+d])}</span></div>`).join("")}</div>`:""}
   </div>
@@ -133,6 +133,7 @@ function renderFamily(){
       return `<div class="item" style="padding:2px 4px 2px 12px"><label class="check ${t.done?"done":""}"><input type="checkbox" data-act="toggleTask" data-id="${t.id}" ${t.done?"checked":""}><span>${esc(t.t)}</span></label>${tag}<button class="x" data-act="delTask" data-id="${t.id}" aria-label="Usuń zadanie ${esc(t.t)}">×</button></div>`;
     }).join("")}</div>
     <form class="row" data-form="task"><input type="text" id="newTask" placeholder="Nowe zadanie, np. awans Jana" style="flex:1;min-width:0"><button class="btn">Dodaj</button></form>
+    <p class="muted small" style="margin:0">Zadania zaczynające się od „Narodziny” lub „Studia” po zaznaczeniu trafiają też do Porównania.</p>
   </div>
   <div class="panel">
     <div class="row between"><h2>Domownicy</h2><span class="row"><button class="btn ghost" data-act="pickSim">+ Z listy</button><button class="btn ghost" data-act="newSim" data-fam="${f.id}">+ Nowy Sim</button></span></div>

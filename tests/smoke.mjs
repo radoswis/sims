@@ -412,6 +412,41 @@ try {
     ok(p.errors.filter(e => !/status of 500/.test(e)).length === 0, "bez błędów" + (p.errors.length ? ": " + p.errors.join(" | ") : ""));
     await p.context().close();
   }
+  console.log("Logika gry i rodziny (przegląd 22.12.2026, cz. 2)");
+  {
+    await setServer({ round: 2, families: [fam("A", { tasks: [{ id: "tn", t: "Narodziny" }] }), fam("B", { status: "done", day: 2 })], sims: [
+      simO("ma", { gender: "K" }), simO("br", { gender: "M" }), simO("si", { gender: "K", parents: ["ma", ""] }), simO("maz", { gender: "M", parents: ["ma", ""], spouse: "zona" }), simO("zona", { gender: "K", spouse: "maz" }),
+      simO("syn", { gender: "M", parents: ["si", ""], age: "Niemowlę" }), simO("obcy", { gender: "M" })] });
+    const p = await page(); let answer = false; p.removeAllListeners("dialog"); p.on("dialog", d => { p.dialogs.push(d.message()); answer ? d.accept() : d.dismiss(); });
+    const n = () => p.dialogs.length;
+    ok(await p.evaluate(() => { const t = s => [isBirthTask({ t: s }), isCollegeTask({ t: s })].map(Number).join(""); return ["Narodziny", "narodziny Ani", "Ciąża", "👶 Poród Ewy", "Studia", "Studia Jana", "Pójście na studia"].map(t).join() === "10,10,10,10,01,01,01" && ["Skończyć studia", "Oszczędzać na studia", "Prezent na narodziny", "Urodziny", "Studiaż"].every(s => t(s) === "00"); }), "zdarzenia tylko z zadań zaczynających się od słowa");
+    ok(await p.evaluate(() => kinship("syn", "zona").t === "siostrzeniec współmałżonka" && kinship("syn", "maz").t === "siostrzeniec"), "siostrzeniec współmałżonka");
+    ok(await p.evaluate(() => AGES.map(older).join()) === "Dorosły,Dorosły,Dorosły,Dorosły,Senior,Senior", "wiek podpowiadany dla rodziców");
+    // Ostrzeżenia
+    const edit = async (id, f) => { await p.evaluate(i => simSheet(sim(i)), id); for (const [k, v] of Object.entries(f)) await p.selectOption(k, v); const b = n(); await p.click("form[data-form=sim] .btn.primary"); const r = { asked: n() - b, open: await p.locator("form[data-form=sim]").count() }; await p.evaluate(() => closeSheet()); return r; };
+    let r = await edit("si", { "#sSpouse": "maz" }); ok(r.asked === 1 && r.open === 1 && await p.evaluate(() => sim("maz").spouse === "zona"), "ślub z bratem: pytanie, odmowa nic nie zmienia");
+    r = await edit("obcy", { "#sP1": "syn", "#sSpouse": "syn" }); ok(r.asked === 1 && /na rodzica[\s\S]*na małżeństwo/.test(p.dialogs.at(-1)), "niemowlę jako rodzic i małżonek: jedno wspólne pytanie");
+    r = await edit("maz", {}); ok(r.asked === 0 && r.open === 0, "zapis bez zmian relacji nie pyta");
+    r = await edit("si", { "#sSpouse": "obcy", "#sP2": "br" }); ok(r.asked === 0 && await p.evaluate(() => sim("si").spouse === "obcy"), "zwykły ślub i rodzic bez pytania");
+    await p.evaluate(() => { treeSel = "zona"; go("tree"); relSheet("child"); }); await p.selectOption("#rWho", "br"); await p.selectOption("#rP2", "maz"); await p.click("form[data-form=fe] .btn.primary"); ok(n() === 2, "dorosłe dziecko dorosłego rodzica bez pytania");
+    await p.evaluate(() => { treeSel = "br"; relSheet("partner"); }); await p.selectOption("#rWho", "maz"); answer = true; await p.click("form[data-form=fe] .btn.primary"); ok(n() === 3 && await p.evaluate(() => sim("br").spouse === "maz"), "drzewo: po potwierdzeniu relacja zapisana");
+    // Tura, dni, status
+    ok(await p.evaluate(() => fam("fB").day) === 4, "zrobiona rodzina zawsze ma dzień 4");
+    await p.evaluate(() => { curFam = "fA"; go("family"); const t = fam("fA").tasks.find(isBirthTask); const e = $(`input[data-id="${t.id}"]`); e.checked = true; A.toggleTask(e); });
+    ok(await p.evaluate(() => fam("fA").status) === "prog", "zaznaczenie zadania rozpoczyna turę");
+    await p.click('[data-act=setDay][data-v="3"]'); await p.click('[data-act=setStatus][data-v="done"]'); await p.click('[data-act=setDay][data-v="2"]'); await p.fill("#note", "z dnia 2");
+    ok(await p.evaluate(() => { const f = fam("fA"); return f.status === "done" && f.day === 4 && f.notes["2-2"] === "z dnia 2" && $("#note").value === "z dnia 2"; }), "po zakończeniu tury można czytać i pisać notatki innych dni bez cofania postępu");
+    await p.click('[data-act=setStatus][data-v="todo"]'); ok(await p.evaluate(() => fam("fA").day) === 1, "„Do zrobienia” wraca do dnia 1");
+    // Usuwanie zaznaczonego zadania
+    const del = () => p.evaluate(() => { const f = fam("fA"); A.delTask({ dataset: { id: f.tasks.find(isBirthTask).id } }); return getFamilyBirthDays(f, 2).length; });
+    answer = false; ok(await del() === 1, "usunięcie zadania z zachowaniem zapisu narodzin");
+    await p.evaluate(() => { const f = fam("fA"); f.births = {}; f.tasks.push({ id: "nn", t: "Narodziny", done: true, day: 1 }); markDay(f, "births", 2, 1, true); }); answer = true; ok(await del() === 0, "usunięcie zadania razem z zapisem narodzin");
+    // Przyszłe rundy
+    await p.evaluate(() => openRoundModal("fA", 3)); ok(await p.locator("#roundSheet [data-act^=toggleRound]:not([disabled])").count() === 0, "przyszła runda: bez dodawania zdarzeń");
+    ok(await p.evaluate(() => { A.toggleRoundN({ dataset: { fam: "fA", round: 3, day: 1 } }); closeRoundModal(); const f = fam("fA"); A.toggleRoundN({ dataset: { fam: "fA", round: 2, day: 3 } }); closeRoundModal(); return !f.births[3] && f.status === "prog" && f.day === 3; }), "zdarzenie w bieżącej rundzie przesuwa turę do tego dnia");
+    ok(p.errors.length === 0, "bez błędów" + (p.errors.length ? ": " + p.errors.join(" | ") : ""));
+    await p.context().close();
+  }
 } finally {
   await browser.close(); server.close();
 }

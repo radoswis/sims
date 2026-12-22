@@ -28,22 +28,34 @@ function kinWord(r,g,bg){const w=kinW(g),{da,db,half}=r;
   let s=w("kuzyn","kuzynka")+(deg>1?" "+deg+". stopnia":"");
   if(diff)s+=` (${Math.abs(diff)} ${pokolen(Math.abs(diff))} ${diff>0?"niżej":"wyżej"})`;
   return s;}
+// Płeć rodzica łączącego x z rodzeństwem (brat → bratanek, siostra → siostrzeniec).
+function kinVia(x,r){if(!(r.db===1&&r.da===2))return "";const p=x.parents.map(sim).find(y=>y&&y.parents.includes(r.id));return p?p.gender:"";}
+// Czy osoba o podanych rodzicach (także jeszcze niezapisana) i b to bliscy krewni: linia prosta, rodzeństwo, wujek/ciocia.
+function closeKin(id,parents,b){const X=new Map([[id,0]]),Y=kinAnc(b);let best=99;
+  parents.forEach(p=>{if(p&&sim(p))kinAnc(p).forEach((d,k)=>{if(!X.has(k)||X.get(k)>d+1)X.set(k,d+1);});});
+  X.forEach((da,k)=>{if(Y.has(k)){const db=Y.get(k);best=Math.min(best,!da||!db?1:da+db);}});return best<=3;}
+// Ostrzeżenia przy nielogicznych relacjach (nie blokują — użytkownik może potwierdzić). x: {id,name,age,dead,parents}.
+const isMinor=a=>{const i=AGES.indexOf(a);return i>=0&&i<3;},kinP=s=>({id:s.id,name:full(s),age:s.age,dead:isDeadSim(s),parents:s.parents});
+function warnParent(p,c){if(p.dead)return "";return isMinor(p.age)?`${p.name} (${p.age}) — za młody wiek na rodzica.`
+  :!c.dead&&AGES.indexOf(p.age)<AGES.indexOf(c.age)?`${p.name} (${p.age}) ma być rodzicem starszej osoby: ${c.name} (${c.age}).`:"";}
+function warnSpouse(a,b){return [closeKin(a.id,a.parents,b.id)?`${a.name} i ${b.name} to bliscy krewni.`:"",...[a,b].map(x=>!x.dead&&isMinor(x.age)?`${x.name} (${x.age}) — za młody wiek na małżeństwo.`:"")].filter(Boolean).join("\n");}
+function okWarn(l){l=[...new Set(l.filter(Boolean))];return !l.length||confirm(l.join("\n")+"\n\nZapisać mimo to?");}
 function kinship(aId,bId){const a=sim(aId),b=sim(bId);if(!a||!b)return null;const w=kinW(a.gender);
   if(a.id===b.id)return{t:"ta sama osoba"};
   if(a.spouse===b.id)return{t:w("mąż","żona")};
-  const r=kinBlood(a.id,b.id);if(r){let g2=b.gender;if(r.db===1&&r.da===2){const p=a.parents.map(sim).find(x=>x&&x.parents.includes(r.id));g2=p?p.gender:"";}return{t:kinWord(r,a.gender,g2),via:r.id};}
+  const r=kinBlood(a.id,b.id);if(r)return{t:kinWord(r,a.gender,kinVia(a,r)),via:r.id};
   const as=a.spouse&&sim(a.spouse);
   if(as){const q=kinBlood(as.id,b.id);if(q){
     if(q.db===0&&q.da===1)return{t:w("zięć","synowa")};
     if(q.da===0&&q.db===1)return{t:w("ojczym","macocha")};
     if(q.da===1&&q.db===1)return{t:w("szwagier","szwagierka")};
-    return{t:w("mąż","żona")+" (współmałżonek to: "+kinWord(q,as.gender,b.gender)+")",via:q.id};}}
+    return{t:w("mąż","żona")+" (współmałżonek to: "+kinWord(q,as.gender,kinVia(as,q))+")",via:q.id};}}
   const bs=b.spouse&&sim(b.spouse);
   if(bs){const q=kinBlood(a.id,bs.id);if(q){
     if(q.da===1&&q.db===0)return{t:w("pasierb","pasierbica")};
     if(q.da===0&&q.db===1)return{t:w("teść","teściowa")};
     if(q.da===1&&q.db===1)return{t:w("szwagier","szwagierka")};
-    return{t:kinWord(q,a.gender,bs.gender)+" współmałżonka",via:q.id};}}
+    return{t:kinWord(q,a.gender,kinVia(a,q))+" współmałżonka",via:q.id};}}
   return null;}
 
 const norm=x=>String(x||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/ł/g,"l");

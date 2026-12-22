@@ -32,7 +32,7 @@ Dane są trzymane na serwerze: Worker `src/worker.js` (`GET/PUT /api/state`) zap
 
 Wszystkie dane (z serwera, z pliku kopii, z importu) przechodzą przez `sanitizeS()` w `app-core.js` (wywoływane w `migrateS()`): wymuszone typy, kolory `#rrggbb`, zdjęcia tylko `data:image/...;base64`, identyfikatory alfanumeryczne. Nowe pola danych dopisz także tam.
 
-Historia zdarzeń rodziny: `births[runda]` i `colleges[runda]` to listy dni (1–4) z narodzinami i pójściem na studia; `college` to trwający tok studiów (`startRound`, `startDay`, `days` 1–2). `since` to runda dodania rodziny (0 = nieznana, starsze dane). Zadania „Narodziny” i „Studia” są dopisywane tylko danym bez pola `births` (sprzed historii zdarzeń).
+Historia zdarzeń rodziny: `births[runda]` i `colleges[runda]` to listy dni (1–4) z narodzinami i pójściem na studia; `college` to trwający tok studiów (`startRound`, `startDay`, `days` 1–2). Zdarzenia zapisują tylko zadania zaczynające się od „Narodziny”/„Ciąża”/„Poród” lub „Studia” (`isBirthTask`, `isCollegeTask`). `since` to runda dodania rodziny (0 = nieznana, starsze dane). Zadania „Narodziny” i „Studia” są dopisywane tylko danym bez pola `births` (sprzed historii zdarzeń).
 
 **Uwaga:** API nie ma jeszcze autoryzacji — każdy, kto zna adres, może odczytać i nadpisać dane. Docelowo: Cloudflare Access albo token. Przed większymi zmianami logiki danych należy zachować kompatybilność formatu eksportu/importu JSON.
 
