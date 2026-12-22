@@ -9,7 +9,7 @@ let TO=Object.assign({},TO_DEF);try{Object.assign(TO,JSON.parse(localStorage.get
 function saveTO(){try{localStorage.setItem("treeOpt",JSON.stringify(TO));}catch(e){}}
 let centerNext=true,treeSel=null,tz=1,tx=0,ty=0,treeFit=false,dragged=false,T=null,treeTab="os",treeMore=false,treeOpts=false,treeKin=false,anchorPt=null,animT=0,P=null;
 const LC="#6f5e56",LG="#a8a1a0";
-const older=a=>AGES[Math.min(AGES.length-1,AGES.indexOf(a)+1)]||"Dorosły",younger=a=>AGES[Math.max(0,AGES.indexOf(a)-2)]||"Dziecko";
+const older=a=>AGES.indexOf(a)>3?"Senior":"Dorosły",younger=a=>AGES[Math.max(0,AGES.indexOf(a)-2)]||"Dziecko";
 
 /* ---------- dane i relacje ---------- */
 function fixSim(s){if(!Array.isArray(s.parents))s.parents=["",""];while(s.parents.length<2)s.parents.push("");
@@ -232,6 +232,11 @@ function attachChild(c,s,p2,t){const had=c.parents.filter(p=>p&&p!==s.id&&p!==p2
 document.addEventListener("submit",e=>{if(e.target.dataset.form!=="fe")return;const k=e.target.dataset.k,s=sim(treeSel),V={};if(!s)return;
   ["rT","rWho","rP2","rM","rF"].forEach(i=>{const x=$("#"+i);V[i]=x?x.value:"";});const v=i=>V[i];
   if(k==="setpar"&&v("rM")&&v("rM")===v("rF"))return toast("Matka i ojciec to ta sama osoba — wybierz dwie różne.");
+  const me=kinP(s),w0=v("rWho")&&sim(v("rWho")),W=[];
+  if(k==="partner"&&w0&&v("rT")==="s")W.push(warnSpouse(me,kinP(w0)));
+  if(k==="child"&&w0){if(!w0.parents.includes(s.id))W.push(warnParent(me,kinP(w0)));const o=sim(v("rP2"));if(o&&!w0.parents.includes(o.id))W.push(warnParent(kinP(o),kinP(w0)));}
+  if(k==="setpar")[v("rM"),v("rF")].forEach(p=>{if(p&&!s.parents.includes(p))W.push(warnParent(kinP(sim(p)),me));});
+  if(!okWarn(W))return;
   closeSheet();const done=()=>{save();render();};
   if(k==="partner"){const w=v("rWho"),t=v("rT");if(w){setRel(s.id,w,t);done();}else simSheet(newSim({fam:s.fam,gender:s.gender==="K"?"M":s.gender==="M"?"K":"",age:s.age,_rel:{type:t,of:s.id}}));}
   if(k==="child"){const w=v("rWho"),t=v("rT"),par=orderPar(s.id,v("rP2"));if(w){if(attachChild(sim(w),s,v("rP2"),t))done();}else simSheet(newSim({fam:s.fam,last:s.last,age:younger(s.age),parents:par,ptype:t}));}

@@ -11,11 +11,13 @@ const A={
   setCompareRange:el=>{compareRangeStart=Math.max(1,+el.dataset.v);render();},
   openRoundModal:el=>openRoundModal(el.dataset.fam,+el.dataset.round),
   closeRoundModal:()=>closeRoundModal(),
-  openFamFromCompare:el=>{curFam=el.dataset.id;famFrom="compare";go("family");},
+  openFamFromCompare:el=>{curFam=el.dataset.id;famFrom="compare";viewDay=0;go("family");},
   toggleRoundN:el=>{
     const f=fam(el.dataset.fam),round=+el.dataset.round,day=+el.dataset.day;
     if(!f)return;
-    markDay(f,"births",round,day,!getFamilyBirthDays(f,round).includes(day));
+    const on=!getFamilyBirthDays(f,round).includes(day);
+    if(on&&round>S.round)return toast("Ta runda jeszcze się nie zaczęła.");
+    markDay(f,"births",round,day,on);if(on&&round===+S.round)touchTurn(f,day);
     if(+round===+S.round)syncTasks(f,isBirthTask,day,f.births[round]||[]);
     save();closeRoundModal();render();openRoundModal(f.id,round);
   },
@@ -23,7 +25,8 @@ const A={
     const f=fam(el.dataset.fam),round=+el.dataset.round,day=+el.dataset.day;
     if(!f)return;
     const on=!getFamilyCollegeDays(f,round).includes(day);
-    markDay(f,"colleges",round,day,on);
+    if(on&&round>S.round)return toast("Ta runda jeszcze się nie zaczęła.");
+    markDay(f,"colleges",round,day,on);if(on&&round===+S.round)touchTurn(f,day);
     const left=f.colleges[round]||[];
     // Tok studiów: start w tej rundzie (bieżącej) albo usunięcie startu, od którego liczą się trwające studia.
     if(on&&+round===+S.round){if(f.college&&+f.college.startRound===+round)f.college.startDay=left[0];else startCollege(f,round,left[0]);}
@@ -32,7 +35,7 @@ const A={
     save();closeRoundModal();render();openRoundModal(f.id,round);
   },
   pick:el=>pick(+el.dataset.i),
-  play:()=>{const f=S.families[sel];if(f.status==="todo"){f.status="prog";save();}curFam=f.id;famFrom="home";go("family");},
+  play:()=>{const f=S.families[sel];if(f.status==="todo"){f.status="prog";save();}curFam=f.id;famFrom="home";viewDay=0;go("family");},
   syncNow:()=>{if(!navigator.onLine)return toast("Brak internetu.");if(SY.dirty)schedulePush(0);else pull();},
   endRound:()=>{
     if(!confirm(`Zakończyć rundę ${S.round} i zacząć rundę ${S.round+1}?\n\nStatusy, dni i zadania rodzin zostaną wyzerowane. Kopia sprzed zmiany będzie w Notatniku.`))return;
@@ -53,8 +56,8 @@ const A={
   },
   addFamily:()=>{if(S.families.length>=MAX_FAM)return toast("Osiągnięto limit "+MAX_FAM+" rodzin.");familySheet(null);},
   editFamily:()=>familySheet(fam(curFam)),
-  setStatus:el=>{fam(curFam).status=el.dataset.v;save();render();},
-  setDay:el=>{const f=fam(curFam);f.day=+el.dataset.v;if(f.status==="todo")f.status="prog";save();render();},
+  setStatus:el=>{const f=fam(curFam),v=el.dataset.v;f.status=v;viewDay=0;if(v==="done")f.day=4;if(v==="todo")f.day=1;save();render();},
+  setDay:el=>{const f=fam(curFam);if(f.status==="done"){viewDay=+el.dataset.v;return render();}f.day=+el.dataset.v;if(f.status==="todo")f.status="prog";save();render();},
   setCollegeDay:el=>{
     const f=fam(curFam),d=+el.dataset.v;
     if(!f.college){f.college={active:true,startRound:S.round,startDay:f.day||1,days:d};markDay(f,"colleges",S.round,f.college.startDay,true);
@@ -69,26 +72,20 @@ const A={
     t.done=el.checked;
     el.closest(".check").classList.toggle("done",t.done);
     if(t.done){
-      t.day=f.day||1;
+      t.day=cardDay(f);touchTurn(f,t.day);
       if(isBirthTask(t))markDay(f,"births",S.round,t.day,true);
       if(isCollegeTask(t)){
         markDay(f,"colleges",S.round,t.day,true);const first=f.colleges[S.round][0];
         if(f.college&&+f.college.startRound===+S.round)f.college.startDay=first;else startCollege(f,S.round,first); // kolejne studia w tej rundzie nie zerują toku
       }
-    }else{
-      const d=t.day;delete t.day;
-      // Usuwamy tylko dzień tego zadania (nie całą rundę) i tylko gdy żadne inne zaznaczone zadanie go nie używa.
-      const used=k=>f.tasks.some(x=>x.id!==t.id&&x.done&&k(x)&&+(x.day||1)===+d);
-      if(isBirthTask(t)&&d&&!used(isBirthTask))markDay(f,"births",S.round,+d,false);
-      if(isCollegeTask(t)){
-        if(d&&!used(isCollegeTask))markDay(f,"colleges",S.round,+d,false);
-        const left=(f.colleges&&f.colleges[S.round])||[];
-        if(f.college&&+f.college.startRound===+S.round){if(left.length)f.college.startDay=left[0];else undoCollegeStart(f);} // wraca ewentualny tok studiów z poprzedniej rundy
-      }
-    }
+    }else uncheckTask(f,t);
     save();render();
   },
-  delTask:el=>{const f=fam(curFam);f.tasks=f.tasks.filter(t=>t.id!==el.dataset.id);save();render();},
+  delTask:el=>{const f=fam(curFam),t=f.tasks.find(t=>t.id===el.dataset.id);if(!t)return;
+    const is=isBirthTask(t)?isBirthTask:isCollegeTask(t)?isCollegeTask:null,d=+t.day;
+    if(t.done&&is&&d&&!f.tasks.some(x=>x!==t&&x.done&&is(x)&&+(x.day||1)===d)
+      &&confirm(`To zadanie zapisało ${is===isBirthTask?"narodziny (N)":"pójście na studia (S)"} w dniu ${d}.\n\nOK — usuń zadanie razem z tym zapisem.\nAnuluj — usuń tylko zadanie, zapis w Porównaniu zostaje.`)){t.done=false;uncheckTask(f,t);}
+    f.tasks=f.tasks.filter(x=>x!==t);save();render();},
   finishFamily:()=>{const f=fam(curFam);f.status="done";f.day=4;save();
     const n=S.families.length,i=S.families.indexOf(f);let next=i;for(let k=1;k<=n;k++){const j=(i+k)%n;if(S.families[j].status!=="done"){next=j;break;}}
     view="home";render();
@@ -114,6 +111,18 @@ const A={
     await addBackup(S,"przed przywróceniem kopii");S=b.state;migrateS();save();sel=0;go("home");toast("Przywrócono kopię z "+fmtDate(b.at));}),
   exportBackup:async el=>{const l=(await idbGet("backups"))||[],b=l[+el.dataset.i];if(b)downloadJSON(b.state,"kopia-"+b.at.slice(0,10));}
 };
+// Cofnięcie zdarzenia zapisanego przez zadanie (odznaczenie lub usunięcie zadania).
+function uncheckTask(f,t){
+  const d=t.day;delete t.day;
+  // Usuwamy tylko dzień tego zadania (nie całą rundę) i tylko gdy żadne inne zaznaczone zadanie go nie używa.
+  const used=k=>f.tasks.some(x=>x.id!==t.id&&x.done&&k(x)&&+(x.day||1)===+d);
+  if(isBirthTask(t)&&d&&!used(isBirthTask))markDay(f,"births",S.round,+d,false);
+  if(isCollegeTask(t)){
+    if(d&&!used(isCollegeTask))markDay(f,"colleges",S.round,+d,false);
+    const left=(f.colleges&&f.colleges[S.round])||[];
+    if(f.college&&+f.college.startRound===+S.round){if(left.length)f.college.startDay=left[0];else undoCollegeStart(f);} // wraca ewentualny tok studiów z poprzedniej rundy
+  }
+}
 // Zadania bieżącej rundy po zmianie dnia w Porównaniu: odznacz zadania z usuniętego dnia;
 // gdy zostały jakieś dni, a żadne zadanie nie jest zaznaczone, zaznacz pierwsze pasujące.
 function syncTasks(f,is,day,left){const ts=f.tasks.filter(is);
@@ -127,7 +136,7 @@ function confirmTap(el,msg,fn){if(el.dataset.confirm==="1")return fn();el.datase
 
 document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if(!el)return;if(el.tagName==="INPUT"&&el.type==="checkbox"){A[el.dataset.act](el);return;}e.preventDefault();A[el.dataset.act]&&A[el.dataset.act](el);});
 document.addEventListener("input",e=>{const b=e.target.dataset.bind;if(!b)return;const v=e.target.value;
-  if(b==="note"){const f=fam(curFam);f.notes[S.round+"-"+f.day]=v;}
+  if(b==="note"){const f=fam(curFam);f.notes[S.round+"-"+cardDay(f)]=v;}
   else if(b==="hood"||b==="rules")S[b]=v;
     save(6000);});
 document.addEventListener("change",e=>{if(e.target.id==="treeFam"){treeFam=e.target.value;treeFit=true;render();}

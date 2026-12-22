@@ -160,7 +160,7 @@ function openRoundModal(famId, round) {
     <div class="panel" style="background:#fff;gap:8px">
       <div class="row between">
         <b>Dni w tej rundzie (1–4)</b>
-        <span class="muted small">Kliknij, by dodać / usunąć zdarzenie</span>
+        <span class="muted small">${round > S.round ? "Zdarzenia dodasz, gdy runda się zacznie" : "Kliknij, by dodać / usunąć zdarzenie"}</span>
       </div>
       ${[1, 2, 3, 4].map(d => {
         const hasN = bDays.includes(d);
@@ -170,10 +170,10 @@ function openRoundModal(famId, round) {
           <div class="row between" style="align-items:center">
             <b style="color:var(--ink)">Dzień ${d}</b>
             <div class="row" style="gap:6px">
-              <button class="btn small ${hasN ? "danger" : "ghost"}" data-act="toggleRoundN" data-fam="${f.id}" data-round="${round}" data-day="${d}" style="font-size:12px;padding:4px 10px;min-height:30px">
+              <button class="btn small ${hasN ? "danger" : "ghost"}" data-act="toggleRoundN" ${round > S.round && !hasN ? "disabled" : ""} data-fam="${f.id}" data-round="${round}" data-day="${d}" style="font-size:12px;padding:4px 10px;min-height:30px">
                 👶 ${hasN ? "Narodziny (N) ✓" : "+ Narodziny (N)"}
               </button>
-              <button class="btn small ${hasS ? "blue" : "ghost"}" data-act="toggleRoundS" data-fam="${f.id}" data-round="${round}" data-day="${d}" style="font-size:12px;padding:4px 10px;min-height:30px">
+              <button class="btn small ${hasS ? "blue" : "ghost"}" data-act="toggleRoundS" ${round > S.round && !hasS ? "disabled" : ""} data-fam="${f.id}" data-round="${round}" data-day="${d}" style="font-size:12px;padding:4px 10px;min-height:30px">
                 🎓 ${hasS ? "Studia (S) ✓" : "+ Studia (S)"}
               </button>
             </div>
